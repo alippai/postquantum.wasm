@@ -1,0 +1,5 @@
+*.rsp -text
+* text=auto eol=lf
+/docs/ietf/rfc8391.txt -text
+/tests/xmss/**/*.json -text
+/tests/xmss/LICENSE -text

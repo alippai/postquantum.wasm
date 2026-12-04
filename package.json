@@ -1,0 +1,19 @@
+{
+  "name": "postquantum-wasm",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "pretest": "npm run build",
+    "test": "node --test tests/api.test.mjs tests/signatures.test.mjs tests/kem.test.mjs && node tests/cli.mjs",
+    "prestart": "npm run build",
+    "start": "node scripts/serve.mjs"
+  },
+  "devDependencies": {
+    "wabt": "1.0.39"
+  }
+}

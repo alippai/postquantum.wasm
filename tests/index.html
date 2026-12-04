@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>SHAKE256 validation</title>
+    <link rel="stylesheet" href="/tests/page.css">
+    <script type="module" src="/tests/page.mjs"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>SHAKE256 validation</h1>
+        <p>Run the NIST byte- and bit-oriented SHAKE256 vectors against the WebAssembly module.</p>
+        <nav aria-label="Reference material">
+          <a href="/docs/nist/NIST.FIPS.202.pdf">FIPS 202 PDF</a>
+          <a href="https://csrc.nist.gov/projects/cryptographic-algorithm-validation-program/secure-hashing">NIST test vectors</a>
+        </nav>
+      </header>
+
+      <div class="controls">
+        <button type="button" id="run">Run tests</button>
+        <p id="status" role="status">Waiting to run</p>
+      </div>
+
+      <div class="table-wrap" id="report" hidden>
+        <table aria-label="NIST test results">
+          <thead>
+            <tr>
+              <th scope="col">Suite</th>
+              <th scope="col">Passed</th>
+              <th scope="col">Failed</th>
+              <th scope="col">Blocked</th>
+              <th scope="col">First failure</th>
+            </tr>
+          </thead>
+          <tbody id="results"></tbody>
+        </table>
+      </div>
+      <noscript>Enable JavaScript to run the WebAssembly tests.</noscript>
+    </main>
+  </body>
+</html>
