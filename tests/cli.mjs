@@ -16,9 +16,9 @@ try {
   }
 
   const { passed, failed, blocked } = summarize(results);
-  console.log(`\nNIST SHAKE256 | ${passed} passed, ${failed} failed, ${blocked} blocked`);
+  console.log(`\nNIST hash vectors | ${passed} passed, ${failed} failed, ${blocked} blocked`);
   if (failed || blocked) process.exitCode = 1;
 } catch (error) {
-  console.error(`SHAKE256 test setup failed. ${error.message}`);
+  console.error(`Hash test setup failed. ${error.message}`);
   process.exitCode = 2;
 }

@@ -246,7 +246,7 @@
             (i32.sub (i32.shl (i32.const 1) (local.get $tail_bits)) (i32.const 1)))))))
 
   ;; Pointers and bit lengths are unsigned i32 values. See README.md for the ABI.
-  (func $shake256 (export "shake256")
+  (func $shake256
     (param $input_ptr i32) (param $input_bits i32)
     (param $output_ptr i32) (param $output_bits i32)
     (result i32)
@@ -260,4 +260,12 @@
         (br $full_blocks)))
     (call $absorb_final (local.get $input_ptr) (local.get $input_bits))
     (call $squeeze (local.get $output_ptr) (local.get $output_bits))
-    (i32.const 0)))
+    (i32.const 0))
+
+  (func $sponge_clear_workspace
+    (memory.fill (global.get $a) (i32.const 0) (global.get $workspace_bytes)))
+
+  (func (export "shake256") (param $in i32) (param $bits i32)
+    (param $out i32) (param $out_bits i32) (result i32)
+    (call $shake256 (local.get $in) (local.get $bits) (local.get $out) (local.get $out_bits))
+    (call $sponge_clear_workspace)))

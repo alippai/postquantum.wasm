@@ -43,5 +43,5 @@ const server = createServer(async (request, response) => {
 });
 
 server.listen(Number(process.env.PORT ?? 8080), "127.0.0.1", () => {
-  console.log(`SHAKE256 test page at http://127.0.0.1:${server.address().port}/`);
+  console.log(`Hash test page at http://127.0.0.1:${server.address().port}/`);
 });

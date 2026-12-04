@@ -98,3 +98,70 @@ test("zero output avoids memory growth and preserves the destination", async (t)
   assert.throws(() => api.shake256Bits(input, input.byteLength * 8 + 1, 0), RangeError);
   assert.equal(grow.mock.callCount(), 0);
 });
+
+test("SHA3-512 returns exactly 64 bytes and supports overlapping views", async () => {
+  const api = await instantiateShake256(wasm, { maxInputBytes: 512, maxOutputBytes: 64 });
+  const source = Uint8Array.from({ length: 512 }, (_, index) => index);
+  for (const size of [0, 1, 71, 72, 73, 143, 144, 145, 512]) {
+    const input = source.slice(0, size);
+    const expected = new Uint8Array(createHash("sha3-512").update(input).digest());
+    assert.deepEqual(api.sha3_512(input.buffer), expected);
+    const buffer = new Uint8Array(Math.max(66, size + 1)).fill(0xa5);
+    buffer.set(input, 1);
+    const output = buffer.subarray(1, 65);
+    assert.equal(api.sha3_512Into(buffer.subarray(1, size + 1), output), output);
+    assert.deepEqual(output, expected);
+    assert.equal(buffer[0], 0xa5);
+  }
+  for (const size of [0, 63, 65]) {
+    assert.throws(() => api.sha3_512Into(source, new Uint8Array(size)), RangeError);
+  }
+});
+
+test("streaming SHAKE supports independent sessions and splits across rate boundaries", async (t) => {
+  const api = await instantiateShake256(wasm);
+  const grow = t.mock.method(WebAssembly.Memory.prototype, "grow");
+  const shake128 = api.createShake128Stream({ chunkBytes: 70_000 });
+  const shake256 = api.createShake256Stream({ chunkBytes: 17 });
+  const source = Uint8Array.from({ length: 70_001 }, (_, index) => index * 37);
+  assert.equal(grow.mock.callCount(), 1);
+  for (const chunk of [source.subarray(0, 135), source.subarray(135, 136),
+    source.subarray(136, 168), source.subarray(168), new Uint8Array()]) {
+    shake128.update(chunk);
+    shake256.update(chunk);
+  }
+  for (const [stream, hash, rate] of [[shake128, "shake128", 168], [shake256, "shake256", 136]]) {
+    const expected = new Uint8Array(createHash(hash, { outputLength: 401 }).update(source).digest());
+    assert.throws(() => stream.readInto(new ArrayBuffer(1)), TypeError);
+    stream.update(new Uint8Array());
+    assert.deepEqual(stream.read(0), new Uint8Array());
+    const output = new Uint8Array(401);
+    const first = output.subarray(0, rate);
+    assert.equal(stream.readInto(first), first);
+    output.set(stream.read(1), rate);
+    stream.readInto(output.subarray(rate + 1));
+    assert.deepEqual(output, expected);
+    assert.throws(() => stream.update(source), /squeeze/);
+    assert.throws(() => stream.finalize(), /squeeze/);
+    stream.destroy();
+    assert.throws(() => stream.read(1), /destroyed/);
+  }
+  assert.equal(grow.mock.callCount(), 1);
+});
+
+test("streaming SHA3-512 digests once even with a one-byte staging buffer", async () => {
+  const api = await instantiateShake256(wasm);
+  for (const length of [0, 71, 72, 73, 144, 150]) {
+    const stream = api.createSha3_512Stream({ chunkBytes: 1 });
+    const message = new Uint8Array(length).fill(0xff);
+    stream.update(message.subarray(0, 73));
+    stream.update(message.slice(73).buffer);
+    assert.throws(() => stream.digestInto(new Uint8Array(63)), RangeError);
+    const expected = new Uint8Array(createHash("sha3-512").update(message).digest());
+    const output = new Uint8Array(64);
+    assert.equal(stream.digestInto(output), output);
+    assert.deepEqual(output, expected);
+    assert.throws(() => stream.digest(), /destroyed/);
+  }
+  assert.deepEqual(api.createSha3_512Stream().digest(), api.sha3_512(new Uint8Array()));
+});

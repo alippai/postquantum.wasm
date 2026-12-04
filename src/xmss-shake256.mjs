@@ -57,6 +57,9 @@ function bindCore(module, parameterSet) {
       sign(message) {
         return sign(message);
       },
+      destroy() {
+        wasm.xmss_destroy();
+      },
       signAt(index, message) {
         if (!Number.isInteger(index) || index < 0 || index >= capacity) {
           throw new RangeError("XMSS signature index is out of range");
@@ -94,7 +97,11 @@ function bindCore(module, parameterSet) {
 
 // The vector harness uses fixed seeds and arbitrary published leaf indices.
 export function xmssShake256Internal(shake, parameterSet) {
-  return bindCore(shake256ModuleFor(shake), parameterSet);
+  const module = shake256ModuleFor(shake);
+  if (!WebAssembly.Module.exports(module).some(({ name }) => name === "xmss_test_sign_at")) {
+    throw new Error("XMSS vectors require the test Wasm build");
+  }
+  return bindCore(module, parameterSet);
 }
 
 function bindApi(module, parameterSet) {
@@ -109,6 +116,7 @@ function bindApi(module, parameterSet) {
         get publicKey() { return key.publicKey.slice(); },
         get remainingSignatures() { return key.remainingSignatures; },
         sign: key.sign,
+        destroy: key.destroy,
       };
     },
     verify,

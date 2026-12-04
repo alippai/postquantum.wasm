@@ -8,8 +8,8 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "pretest": "npm run build",
-    "test": "node --test tests/api.test.mjs tests/signatures.test.mjs tests/kem.test.mjs && node tests/cli.mjs",
+    "pretest": "npm run build -- --test",
+    "test": "node --test tests/api.test.mjs tests/signatures.test.mjs tests/kem.test.mjs tests/ml-dsa-87.test.mjs && node tests/cli.mjs",
     "prestart": "npm run build",
     "start": "node scripts/serve.mjs"
   },

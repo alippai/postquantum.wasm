@@ -1,5 +1,5 @@
 import { shake256ModuleFor } from "./shake256.mjs";
-import { checkBytes, checkHashLength, randomBytes, withArena, withKeySeeds } from "./hash-signature.mjs";
+import { checkBytes, checkHashLength, randomBytes, signatureFraming as framing, withArena, withKeySeeds } from "./hash-signature.mjs";
 
 // Parameter IDs match the records in slh-dsa-shake.wat.
 const sets = new Map([
@@ -11,23 +11,7 @@ const sets = new Map([
   ["SLH-DSA-SHAKE-256f", [5, 32, 49856]],
 ]);
 
-const digestFormats = new Map([
-  ["SHA2-224", [28, 4]], ["SHA2-256", [32, 1]], ["SHA2-384", [48, 2]],
-  ["SHA2-512", [64, 3]], ["SHA2-512/224", [28, 5]], ["SHA2-512/256", [32, 6]],
-  ["SHA3-224", [28, 7]], ["SHA3-256", [32, 8]], ["SHA3-384", [48, 9]],
-  ["SHA3-512", [64, 10]], ["SHAKE-128", [32, 11]], ["SHAKE-256", [64, 12]],
-]);
 const EMPTY = new Uint8Array();
-
-function framing(context, hash) {
-  checkBytes(context, "Context");
-  if (context.length > 255) throw new RangeError("Context must fit in 255 bytes");
-  if (hash === undefined) return { context, oid: 0 };
-  const format = digestFormats.get(hash);
-  if (!format) throw new RangeError("Unknown FIPS 205 prehash function");
-  const [digestLength, oid] = format;
-  return { context, oid, digestLength };
-}
 
 function bindCore(module, parameterSet) {
   const parameters = sets.get(parameterSet);

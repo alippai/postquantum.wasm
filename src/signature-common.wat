@@ -9,10 +9,17 @@
   (func $sig_clear
     (memory.fill (i32.const 1024) (i32.const 0) (i32.const 7168)))
 
-  (func (export "signature_wipe_io") (param $ptr i32) (param $size i32)
+  (func $sig_clear_workspace
     (call $sig_clear)
-    (memory.fill (global.get $a) (i32.const 0) (global.get $workspace_bytes))
+    (call $sponge_clear_workspace))
+
+  (func (export "signature_wipe_io") (param $ptr i32) (param $size i32)
+    (call $sig_clear_workspace)
     (memory.fill (local.get $ptr) (i32.const 0) (local.get $size)))
+
+  (func $select_masked (param $yes i32) (param $no i32) (param $condition i32) (result i32)
+    (i32.xor (local.get $no) (i32.and (i32.xor (local.get $yes) (local.get $no))
+      (i32.sub (i32.const 0) (local.get $condition)))))
 
   (func $sig_hash (param $src i32) (param $size i32) (param $dst i32) (param $n i32)
     (drop (call $shake256 (local.get $src) (i32.shl (local.get $size) (i32.const 3))
