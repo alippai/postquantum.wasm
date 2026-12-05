@@ -14,7 +14,7 @@ const source = [sponge.trimEnd().slice(0, -1), ...fields].join("\n");
 const compiler = await wabt();
 await mkdir(new URL("../dist/", import.meta.url), { recursive: true });
 
-async function build(name, extraFields = "") {
+async function build(name, extraFields = "", writeDebugNames = false) {
   const module = compiler.parseWat("shake256.wat", source + "\n" + extraFields + "\n)", {
     bulk_memory: true,
     simd: true,
@@ -23,7 +23,7 @@ async function build(name, extraFields = "") {
   try {
     module.resolveNames();
     module.validate();
-    const { buffer } = module.toBinary({ write_debug_names: false });
+    const { buffer } = module.toBinary({ write_debug_names: writeDebugNames });
     await WebAssembly.compile(buffer);
     await writeFile(new URL("../dist/" + name, import.meta.url), buffer);
     console.log("Built dist/" + name);
@@ -33,6 +33,9 @@ async function build(name, extraFields = "") {
 }
 
 await build("shake256.wasm");
+if (process.argv.includes("--codegen")) {
+  await build("shake256-codegen.wasm", "", true);
+}
 if (process.argv.includes("--test")) {
   const testFields = await readFile(new URL("../tests/xmss-kat.wat", import.meta.url), "utf8");
   await build("shake256-test.wasm", testFields);

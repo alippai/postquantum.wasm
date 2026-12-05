@@ -98,3 +98,17 @@ In Chrome 158, postquantum.wasm hashed 1 MiB with SHAKE256 **1.28× as fast as N
 Choose XOF output lengths from public protocol parameters. Use at least 32 bytes from SHAKE128 or 64 bytes from SHAKE256 for their full collision strengths. [FIPS 202](docs/nist/NIST.FIPS.202.pdf)
 
 The adapters keep live Wasm memory private and clear temporary buffers. Rejection sampling and ML-DSA signing retries can vary in runtime. Use the prepared HQC decapsulator for repeated decapsulation with one key to keep seed expansion outside that path. The implementation has no independent side-channel audit. [FIPS 204](docs/nist/NIST.FIPS.204.pdf) · [HQC v5.1](https://pqc-hqc.org/doc/hqc_specifications_v5.1.pdf)
+
+### Machine-code audit
+
+`npm run test:codegen` checks all 212 release Wasm functions and their x86-64 output in both V8 tiers, Liftoff and the optimizing tier. It rejects Wasm integer division and remainder and flags native divides, floating-point square roots, gathers/scatters, and early-exit string comparisons. It checks secret-dependent branches and addresses in 21 Wasm kernels and unexpected conditional jumps in nine native helpers. Ubuntu CI is configured to run the audit on Node.js 22, 24, and 26.
+
+| Wasm build | Baseline (Liftoff) | Optimized (TurboFan/Turboshaft) |
+| --- | --- | --- |
+| **postquantum.wasm** | **Pass** · All 212 function bodies passed. | **Pass** · All 212 function bodies passed. |
+| AWASM Keccak 0.1.4 | **Pass** · Divides use public block lengths and alignment values. | **Pass** · No hardware divides across the five functions. |
+| fips-crypto 1.0.0 | **Warning** · Hardware divides use secret-derived coefficients in ML-KEM-1024 decapsulation. | **Pass** · No hardware divides in the inspected decapsulation function. |
+
+**Native OpenSSL 3.5.5 (Ubuntu amd64).** **Pass** for the packaged build. SHA-3 squeeze divides the public output length by the public block size. The sampled ML-KEM compression and Keccak permutation were divide-free. Separate `-O1` and `-O3` builds remain unmeasured.
+
+For reference builds, **Pass** means the inspected routines showed no secret-dependent division. The Wasm reference builds were inspected on Node.js 26.14.0 x64. These are static checks of emitted code. [Audit scope and reference builds](docs/codegen-audit.md)
