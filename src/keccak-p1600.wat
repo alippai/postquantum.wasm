@@ -27,6 +27,7 @@
     (local $d0 i64) (local $d1 i64) (local $d2 i64) (local $d3 i64) (local $d4 i64)
     (local $b0 i64) (local $b1 i64) (local $b2 i64) (local $b3 i64) (local $b4 i64)
     (local $negated i64)
+    (local $iota i64)
     (local $left i32)
     (local.set $left (local.get $len))
     (if (i32.lt_u (local.get $left) (local.get $rate)) (then (return (i32.const 0))))
@@ -83,7 +84,9 @@
           (local.set $left (i32.sub (local.get $left) (local.get $rate)))))
       (local.set $round_offset (i32.const 0))
       (loop $rounds
+        ;; Load each public round constant before theta.
         ;; Round 1 of the group, offset 0 to 200.
+        (local.set $iota (i64.load offset=768 (local.get $round_offset)))
         (local.set $c0
           (i64.xor (i64.xor (i64.load offset=0 (i32.const 0)) (i64.load offset=40 (i32.const 0)))
             (i64.xor (i64.load offset=80 (i32.const 0)) (i64.xor (i64.load offset=120 (i32.const 0)) (i64.load offset=160 (i32.const 0))))))
@@ -117,7 +120,7 @@
           (i64.rotl (i64.xor (i64.load offset=192 (i32.const 0)) (local.get $d4)) (i64.const 14)))
         (local.set $negated (i64.xor (local.get $b2) (i64.const -1)))
         (i64.store offset=200 (i32.const 0)
-          (i64.xor (i64.xor (local.get $b0) (i64.or (local.get $b1) (local.get $b2))) (i64.load offset=768 (local.get $round_offset))))
+          (i64.xor (i64.xor (local.get $b0) (i64.or (local.get $b1) (local.get $b2))) (local.get $iota)))
         (i64.store offset=208 (i32.const 0)
           (i64.xor (local.get $b1) (i64.or (local.get $negated) (local.get $b3))))
         (i64.store offset=216 (i32.const 0)
@@ -215,6 +218,7 @@
         (i64.store offset=392 (i32.const 0)
           (i64.xor (local.get $b4) (i64.and (local.get $b0) (local.get $b1))))
         ;; Round 2 of the group, offset 200 to 0.
+        (local.set $iota (i64.load offset=776 (local.get $round_offset)))
         (local.set $c0
           (i64.xor (i64.xor (i64.load offset=200 (i32.const 0)) (i64.load offset=240 (i32.const 0)))
             (i64.xor (i64.load offset=280 (i32.const 0)) (i64.xor (i64.load offset=320 (i32.const 0)) (i64.load offset=360 (i32.const 0))))))
@@ -248,7 +252,7 @@
           (i64.rotl (i64.xor (i64.load offset=392 (i32.const 0)) (local.get $d4)) (i64.const 14)))
         (local.set $negated (i64.xor (local.get $b2) (i64.const -1)))
         (i64.store offset=0 (i32.const 0)
-          (i64.xor (i64.xor (local.get $b0) (i64.or (local.get $b1) (local.get $b2))) (i64.load offset=776 (local.get $round_offset))))
+          (i64.xor (i64.xor (local.get $b0) (i64.or (local.get $b1) (local.get $b2))) (local.get $iota)))
         (i64.store offset=8 (i32.const 0)
           (i64.xor (local.get $b1) (i64.or (local.get $negated) (local.get $b3))))
         (i64.store offset=16 (i32.const 0)
@@ -346,6 +350,7 @@
         (i64.store offset=192 (i32.const 0)
           (i64.xor (local.get $b4) (i64.and (local.get $b0) (local.get $b1))))
         ;; Round 3 of the group, offset 0 to 200.
+        (local.set $iota (i64.load offset=784 (local.get $round_offset)))
         (local.set $c0
           (i64.xor (i64.xor (i64.load offset=0 (i32.const 0)) (i64.load offset=40 (i32.const 0)))
             (i64.xor (i64.load offset=80 (i32.const 0)) (i64.xor (i64.load offset=120 (i32.const 0)) (i64.load offset=160 (i32.const 0))))))
@@ -379,7 +384,7 @@
           (i64.rotl (i64.xor (i64.load offset=192 (i32.const 0)) (local.get $d4)) (i64.const 14)))
         (local.set $negated (i64.xor (local.get $b2) (i64.const -1)))
         (i64.store offset=200 (i32.const 0)
-          (i64.xor (i64.xor (local.get $b0) (i64.or (local.get $b1) (local.get $b2))) (i64.load offset=784 (local.get $round_offset))))
+          (i64.xor (i64.xor (local.get $b0) (i64.or (local.get $b1) (local.get $b2))) (local.get $iota)))
         (i64.store offset=208 (i32.const 0)
           (i64.xor (local.get $b1) (i64.or (local.get $negated) (local.get $b3))))
         (i64.store offset=216 (i32.const 0)
@@ -477,6 +482,7 @@
         (i64.store offset=392 (i32.const 0)
           (i64.xor (local.get $b4) (i64.and (local.get $b0) (local.get $b1))))
         ;; Round 4 of the group, offset 200 to 0.
+        (local.set $iota (i64.load offset=792 (local.get $round_offset)))
         (local.set $c0
           (i64.xor (i64.xor (i64.load offset=200 (i32.const 0)) (i64.load offset=240 (i32.const 0)))
             (i64.xor (i64.load offset=280 (i32.const 0)) (i64.xor (i64.load offset=320 (i32.const 0)) (i64.load offset=360 (i32.const 0))))))
@@ -510,7 +516,7 @@
           (i64.rotl (i64.xor (i64.load offset=392 (i32.const 0)) (local.get $d4)) (i64.const 14)))
         (local.set $negated (i64.xor (local.get $b2) (i64.const -1)))
         (i64.store offset=0 (i32.const 0)
-          (i64.xor (i64.xor (local.get $b0) (i64.or (local.get $b1) (local.get $b2))) (i64.load offset=792 (local.get $round_offset))))
+          (i64.xor (i64.xor (local.get $b0) (i64.or (local.get $b1) (local.get $b2))) (local.get $iota)))
         (i64.store offset=8 (i32.const 0)
           (i64.xor (local.get $b1) (i64.or (local.get $negated) (local.get $b3))))
         (i64.store offset=16 (i32.const 0)

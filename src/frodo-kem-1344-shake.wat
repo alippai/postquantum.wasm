@@ -72,6 +72,24 @@
       (br_if $terms (i32.lt_u (local.get $p) (i32.add (global.get $frodo_matrix) (i32.const 21504)))))
     (local.get $v))
 
+  ;; Multiply two A rows by S while loading each vector of S once.
+  (func $frodo_dot_pair (param $left i32) (param $right i32)
+    (param $sum_left v128) (param $sum_right v128) (result v128 v128)
+    (local $p i32) (local $coefficients v128)
+    (local.set $p (global.get $frodo_matrix))
+    (loop $terms
+      (local.set $coefficients (v128.load (local.get $p)))
+      (local.set $sum_left (i16x8.add (local.get $sum_left) (i16x8.mul
+        (v128.load16_splat (local.get $left)) (local.get $coefficients))))
+      (local.set $sum_right (i16x8.add (local.get $sum_right) (i16x8.mul
+        (v128.load16_splat (local.get $right)) (local.get $coefficients))))
+      (local.set $left (i32.add (local.get $left) (i32.const 2)))
+      (local.set $right (i32.add (local.get $right) (i32.const 2)))
+      (local.set $p (i32.add (local.get $p) (i32.const 16)))
+      (br_if $terms (i32.lt_u (local.get $p) (i32.add (global.get $frodo_matrix) (i32.const 21504)))))
+    (local.get $sum_left)
+    (local.get $sum_right))
+
   (func $frodo_swap (param $v v128) (result v128)
     (i8x16.shuffle 1 0 3 2 5 4 7 6 9 8 11 10 13 12 15 14 (local.get $v) (local.get $v)))
 
@@ -86,6 +104,7 @@
 
   (func (export "frodo_keygen") (param $seed i32) (param $pk i32) (param $sk i32) (result i32)
     (local $i i32) (local $offset i32)
+    (local $left v128) (local $right v128)
     (call $sig_hash (i32.add (local.get $seed) (i32.const 96)) (i32.const 16) (local.get $pk) (i32.const 16))
     (call $frodo_sample (i32.const 95) (i32.add (local.get $seed) (i32.const 32)) (i32.const 43008))
     (call $frodo_transpose_s (global.get $frodo_noise))
@@ -93,12 +112,15 @@
     (loop $rows
       (call $frodo_rows (local.get $i))
       (local.set $offset (i32.shl (local.get $i) (i32.const 4)))
+      (call $frodo_dot_pair (global.get $frodo_a) (global.get $frodo_a_right)
+        (v128.load (i32.add (global.get $frodo_e) (local.get $offset)))
+        (v128.load offset=16 (i32.add (global.get $frodo_e) (local.get $offset))))
+      (local.set $right)
+      (local.set $left)
       (v128.store offset=16 (i32.add (local.get $pk) (local.get $offset))
-        (call $frodo_swap (call $frodo_dot (global.get $frodo_a)
-          (v128.load (i32.add (global.get $frodo_e) (local.get $offset))))))
+        (call $frodo_swap (local.get $left)))
       (v128.store offset=32 (i32.add (local.get $pk) (local.get $offset))
-        (call $frodo_swap (call $frodo_dot (global.get $frodo_a_right)
-          (v128.load offset=16 (i32.add (global.get $frodo_e) (local.get $offset))))))
+        (call $frodo_swap (local.get $right)))
       (local.set $i (i32.add (local.get $i) (i32.const 2)))
       (br_if $rows (i32.lt_u (local.get $i) (i32.const 1344))))
     (memory.copy (local.get $sk) (local.get $seed) (i32.const 32))
@@ -109,24 +131,34 @@
     (call $clear_polynomial_workspace (global.get $frodo_io_base))
     (i32.const 1))
 
-  ;; Accumulate a row of A into all eight rows of S' * A + E'.
-  (func $frodo_add_a (param $i i32) (param $row i32)
-    (local $s i32) (local $out i32) (local $a i32) (local $end i32) (local $k i32) (local $factor v128)
+  ;; Accumulate both A rows into two adjacent output vectors before storing.
+  ;; The load offsets use the fixed addresses of $frodo_a and $frodo_a_right.
+  (func $frodo_add_a_pair (param $i i32)
+    (local $s i32) (local $out i32) (local $column i32) (local $row i32)
+    (local $left v128) (local $right v128)
     (local.set $s (i32.add (global.get $frodo_noise) (i32.shl (local.get $i) (i32.const 1))))
     (local.set $out (global.get $frodo_e))
-    (local.set $end (i32.add (local.get $row) (i32.const 2688)))
     (loop $rows
-      (local.set $factor (i16x8.splat (i32.load16_u (local.get $s))))
-      (local.set $a (local.get $row))
+      (local.set $left (v128.load16_splat (local.get $s)))
+      (local.set $right (v128.load16_splat offset=2 (local.get $s)))
+      (local.set $column (i32.const 0))
       (loop $columns
-        (v128.store (local.get $out) (i16x8.add (v128.load (local.get $out))
-          (i16x8.mul (local.get $factor) (v128.load (local.get $a)))))
-        (local.set $out (i32.add (local.get $out) (i32.const 16)))
-        (local.set $a (i32.add (local.get $a) (i32.const 16)))
-        (br_if $columns (i32.lt_u (local.get $a) (local.get $end))))
+        (v128.store offset=0 (local.get $out)
+          (i16x8.add (v128.load offset=0 (local.get $out))
+            (i16x8.add
+              (i16x8.mul (local.get $left) (v128.load offset=16688 (local.get $column)))
+              (i16x8.mul (local.get $right) (v128.load offset=127440 (local.get $column))))))
+        (v128.store offset=16 (local.get $out)
+          (i16x8.add (v128.load offset=16 (local.get $out))
+            (i16x8.add
+              (i16x8.mul (local.get $left) (v128.load offset=16704 (local.get $column)))
+              (i16x8.mul (local.get $right) (v128.load offset=127456 (local.get $column))))))
+        (local.set $out (i32.add (local.get $out) (i32.const 32)))
+        (local.set $column (i32.add (local.get $column) (i32.const 32)))
+        (br_if $columns (i32.lt_u (local.get $column) (i32.const 2688))))
       (local.set $s (i32.add (local.get $s) (i32.const 2688)))
-      (local.set $k (i32.add (local.get $k) (i32.const 1)))
-      (br_if $rows (i32.lt_u (local.get $k) (i32.const 8)))))
+      (local.set $row (i32.add (local.get $row) (i32.const 1)))
+      (br_if $rows (i32.lt_u (local.get $row) (i32.const 8)))))
 
   (func $frodo_encrypt (param $pk i32) (param $ct i32)
     (local $i i32) (local $s i32) (local $e i32) (local $mu i32) (local $c i32)
@@ -136,8 +168,7 @@
     (call $frodo_matrix_seed (local.get $pk))
     (loop $a_rows
       (call $frodo_rows (local.get $i))
-      (call $frodo_add_a (local.get $i) (global.get $frodo_a))
-      (call $frodo_add_a (i32.add (local.get $i) (i32.const 1)) (global.get $frodo_a_right))
+      (call $frodo_add_a_pair (local.get $i))
       (local.set $i (i32.add (local.get $i) (i32.const 2)))
       (br_if $a_rows (i32.lt_u (local.get $i) (i32.const 1344))))
     (call $frodo_pack (local.get $ct) (global.get $frodo_e) (i32.const 21504))
