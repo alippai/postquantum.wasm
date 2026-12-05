@@ -1,6 +1,6 @@
   ;; Classic McEliece 8192128 with the non-pc wire format.
   ;; Field elements are u16. Binary vectors use little-endian bit order.
-  (global (export "mceliece_io_base") i32 (i32.const 1910608))
+  (global $mc_io_base (export "mceliece_io_base") i32 (i32.const 1910608))
   (global $mc_seed i32 (i32.const 16384))
   (global $mc_expand i32 (i32.const 16432))
   (global $mc_powers i32 (i32.const 50512)) ;; 129 rows of 128 field elements
@@ -150,7 +150,7 @@
   ;; Compare-exchange network with public addresses for a power-of-two count.
   (func $mc_sort (param $count i32)
     (local $width i32) (local $stride i32) (local $i i32) (local $first i32) (local $second i32)
-    (local $a i64) (local $b i64) (local $swap i32)
+    (local $a i64) (local $b i64) (local $swap i32) (local $diff i64)
     (local.set $width (i32.const 2))
     (loop $merge
       (local.set $stride (i32.shr_u (local.get $width) (i32.const 1)))
@@ -165,8 +165,10 @@
               (local.set $b (i64.load (local.get $second)))
               (local.set $swap (i32.xor (i64.gt_u (local.get $a) (local.get $b))
                 (i32.ne (i32.and (local.get $i) (local.get $width)) (i32.const 0))))
-              (i64.store (local.get $first) (select (local.get $b) (local.get $a) (local.get $swap)))
-              (i64.store (local.get $second) (select (local.get $a) (local.get $b) (local.get $swap)))))
+              (local.set $diff (i64.and (i64.xor (local.get $a) (local.get $b))
+                (i64.sub (i64.const 0) (i64.extend_i32_u (local.get $swap)))))
+              (i64.store (local.get $first) (i64.xor (local.get $a) (local.get $diff)))
+              (i64.store (local.get $second) (i64.xor (local.get $b) (local.get $diff)))))
           (local.set $i (i32.add (local.get $i) (i32.const 1)))
           (br_if $pairs (i32.lt_u (local.get $i) (local.get $count))))
         (local.set $stride (i32.shr_u (local.get $stride) (i32.const 1)))
@@ -359,8 +361,8 @@
           (i32.shl (local.get $x) (i32.const 3)))))
         (local.set $other_minimum (i32.and (local.get $current) (i32.const 65535)))
         (i32.store (local.get $labels) (i32.or (i32.and (local.get $current) (i32.const -65536))
-          (select (local.get $minimum) (local.get $other_minimum)
-            (i32.lt_u (local.get $minimum) (local.get $other_minimum)))))
+          (i32.sub (local.get $minimum) (i32.and (i32.sub (local.get $minimum) (local.get $other_minimum))
+            (i32.shr_s (i32.sub (local.get $other_minimum) (local.get $minimum)) (i32.const 31))))))
         (local.set $x (i32.add (local.get $x) (i32.const 1)))
         (br_if $update (i32.lt_u (local.get $x) (local.get $n))))
       (local.set $round (i32.add (local.get $round) (i32.const 1)))
@@ -442,6 +444,7 @@
     (call $mc_controls (local.get $control) (i32.const 0) (i32.const 1)
       (global.get $mc_support) (i32.const 13) (i32.const 8192) (global.get $mc_control_q))
     (memory.copy (i32.add (local.get $sk) (i32.const 13096)) (global.get $mc_expand) (i32.const 1024))
+    (call $clear_polynomial_workspace (global.get $mc_io_base))
     (i32.const 1))
 
   (func $mc_error (param $out i32) (param $seed i32) (result i32)
@@ -499,13 +502,17 @@
       (br_if $rows (i32.lt_u (local.get $i) (i32.const 1664)))))
 
   (func (export "mceliece_encapsulate") (param $seed i32) (param $pk i32) (param $ct i32) (param $key i32) (result i32)
-    (local $error i32)
+    (local $error i32) (local $ok i32)
     (local.set $error (i32.add (global.get $mc_preimage) (i32.const 1)))
-    (if (i32.eqz (call $mc_error (local.get $error) (local.get $seed))) (then (return (i32.const -1))))
+    (local.set $ok (call $mc_error (local.get $error) (local.get $seed)))
+    (memory.fill (global.get $mc_sort_buffer) (i32.const 0) (i32.const 1024))
+    (if (i32.eqz (local.get $ok)) (then (return (i32.const -1))))
     (call $mc_ciphertext (local.get $ct) (local.get $pk) (local.get $error))
     (i32.store8 (global.get $mc_preimage) (i32.const 1))
     (memory.copy (i32.add (global.get $mc_preimage) (i32.const 1025)) (local.get $ct) (i32.const 208))
     (call $sig_hash (global.get $mc_preimage) (i32.const 1233) (local.get $key) (i32.const 32))
+    (memory.fill (global.get $mc_preimage) (i32.const 0) (i32.const 1233))
+    (call $sponge_clear_workspace)
     (i32.const 1))
 
   (func $mc_support_from_controls (param $control i32)
@@ -608,4 +615,5 @@
       (br_if $select_error (i32.lt_u (local.get $error) (local.get $end))))
     (memory.copy (local.get $end) (local.get $ct) (i32.const 208))
     (call $sig_hash (global.get $mc_preimage) (i32.const 1233) (local.get $key) (i32.const 32))
+    (call $clear_polynomial_workspace (global.get $mc_matrix))
     (i32.const 1))

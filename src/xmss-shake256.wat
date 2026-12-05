@@ -241,11 +241,13 @@
     (i32.shl (i32.const 1) (i32.load8_u offset=2 (local.get $p))))
 
   (func $xmss_remaining (export "xmss_remaining") (result i32)
-    (local $p i32)
+    (local $p i32) (local $capacity i32) (local $index i32)
     (local.set $p (i32.load offset=4 (global.get $xmss_state)))
     (if (i32.eqz (local.get $p)) (then (return (i32.const 0))))
-    (i32.sub (call $xmss_capacity (local.get $p))
-      (i32.load (global.get $xmss_state))))
+    (local.set $capacity (call $xmss_capacity (local.get $p)))
+    (local.set $index (i32.load (global.get $xmss_state)))
+    (select (i32.sub (local.get $capacity) (local.get $index)) (i32.const 0)
+      (i32.lt_u (local.get $index) (local.get $capacity))))
 
   (func $xmss_destroy (export "xmss_destroy")
     ;; Clearing the parameter pointer disables signing until a new key is made.
@@ -347,4 +349,5 @@
       (local.set $index (local.get $parent))
       (local.set $sibling (i32.add (local.get $sibling) (local.get $n)))
       (br_if $auth (i32.lt_u (local.get $level) (local.get $h))))
-    (call $sig_equal (local.get $node) (local.get $root) (local.get $n)))
+    (call $sig_equal (local.get $node) (local.get $root) (local.get $n))
+    (call $sig_clear_workspace))

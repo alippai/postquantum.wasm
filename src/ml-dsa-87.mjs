@@ -78,17 +78,26 @@ function bindCore(module, { maxMessageBytes } = {}) {
 }
 
 // ACVP supplies the seed, signing randomness, and sometimes the internal message representative.
+function internalFraming(externalMu, context, hash) {
+  if (typeof externalMu !== "boolean") throw new TypeError("externalMu must be a boolean");
+  if (externalMu && (context !== undefined || hash !== undefined)) {
+    throw new RangeError("An external ML-DSA representative already binds its framing");
+  }
+  if (context === undefined && hash === undefined) return undefined;
+  return signatureFraming(context === undefined ? EMPTY : context, hash);
+}
+
 export function mlDsa87Internal(shake) {
   const { keyGen, run } = bindCore(shake256ModuleFor(shake));
   return {
     keyGen,
     sign(message, secretKey, randomness, { externalMu = false, context, hash } = {}) {
-      const frame = context === undefined ? undefined : signatureFraming(context, hash);
+      const frame = internalFraming(externalMu, context, hash);
       return run(message, secretKey, undefined, randomness, frame, externalMu);
     },
     verify(message, signature, publicKey, { externalMu = false, context, hash } = {}) {
       checkBytes(signature, "Signature");
-      const frame = context === undefined ? undefined : signatureFraming(context, hash);
+      const frame = internalFraming(externalMu, context, hash);
       return run(message, publicKey, signature, undefined, frame, externalMu);
     },
   };

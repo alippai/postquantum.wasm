@@ -87,3 +87,32 @@ test("ML-DSA-87 public API binds contexts and prehash domains with reserved memo
   assert.equal(verifier.verifyPrehashed(digest, "SHA2-512", prehashed, keys.publicKey, { context }), false);
   assert.equal(verifier.verify(digest, prehashed, keys.publicKey, { context }), false);
 });
+
+test("ML-DSA consumes exactly one external representative and clears signing scratch", async () => {
+  const groups = await fixtures("sigGen");
+  const vector = groups.find(group => group.externalMu && group.deterministic).tests[0];
+  const message = hex(vector.mu);
+  const key = hex(vector.sk);
+  const signature = hex(vector.signature);
+  const api = mlDsa87Internal(shake);
+  for (const options of [{ context: new Uint8Array() }, { hash: "SHA3-512" }]) {
+    const external = { ...options, externalMu: true };
+    assert.throws(() => api.sign(message, key, undefined, external), RangeError);
+    assert.throws(() => api.verify(message, signature, new Uint8Array(2592), external), RangeError);
+  }
+
+  const { instance: { exports: raw } } = await WebAssembly.instantiate(wasm);
+  raw.memory.grow(2);
+  const memory = new Uint8Array(raw.memory.buffer);
+  const msg = raw.ml_dsa_io_base.value;
+  const sk = msg + 64;
+  const sig = sk + key.length;
+  memory.set(message, msg);
+  memory.set(key, sk);
+  assert.equal(raw.ml_dsa_sign(msg, 63, sk, 0, sig, 1), 0);
+  assert.equal(raw.ml_dsa_verify(msg, 65, sk, sig, 1), 0);
+  assert.equal(raw.ml_dsa_sign(msg, 64, sk, 0, sig, 1), 1);
+  assert.deepEqual(memory.slice(sig, sig + signature.length), signature);
+  assert.ok(memory.subarray(0, 552).every(value => value === 0));
+  assert.ok(memory.subarray(16384, msg).every(value => value === 0));
+});

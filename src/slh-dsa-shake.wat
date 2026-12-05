@@ -61,7 +61,7 @@
     (call $sig_store_be (i32.add (local.get $right_addr) (i32.const 24))
       (i32.add (local.get $chain) (i32.const 1))))
 
-  (func $slh_wots_hash_pair (param $n i32) (param $left i32) (param $right i32)
+  (func $slh_tweak_pair (param $n i32) (param $left i32) (param $right i32)
     (param $out_left i32) (param $out_right i32)
     (local $prefix i32)
     (local.set $prefix (i32.add (local.get $n) (i32.const 32)))
@@ -87,7 +87,7 @@
       (local.set $right (i32.add (local.get $left) (local.get $n)))
       (call $slh_wots_addresses (local.get $addr) (local.get $right_addr)
         (i32.const 5) (local.get $index) (local.get $i))
-      (call $slh_wots_hash_pair (local.get $n) (local.get $secret) (local.get $secret)
+      (call $slh_tweak_pair (local.get $n) (local.get $secret) (local.get $secret)
         (local.get $left) (local.get $right))
       (call $slh_wots_addresses (local.get $addr) (local.get $right_addr)
         (i32.const 0) (local.get $index) (local.get $i))
@@ -105,7 +105,7 @@
       (loop $steps
         (call $sig_store_be (i32.add (local.get $addr) (i32.const 28)) (local.get $step))
         (call $sig_store_be (i32.add (local.get $right_addr) (i32.const 28)) (local.get $step))
-        (call $slh_wots_hash_pair (local.get $n) (local.get $left) (local.get $right)
+        (call $slh_tweak_pair (local.get $n) (local.get $left) (local.get $right)
           (local.get $left) (local.get $right))
         (local.set $step (i32.add (local.get $step) (i32.const 1)))
         (if (local.get $sig) (then
@@ -146,7 +146,7 @@
       (loop $steps
         (call $sig_store_be (i32.add (local.get $addr) (i32.const 28)) (local.get $step))
         (call $sig_store_be (i32.add (local.get $right_addr) (i32.const 28)) (local.get $step))
-        (call $slh_wots_hash_pair (local.get $n) (local.get $left) (local.get $right)
+        (call $slh_tweak_pair (local.get $n) (local.get $left) (local.get $right)
           (global.get $slh_next) (local.get $next_right))
         (call $sig_copy_if (local.get $left) (global.get $slh_next) (local.get $n)
           (i32.ge_u (local.get $step) (local.get $left_digit)))
@@ -162,15 +162,28 @@
     (call $slh_tweak (local.get $n) (global.get $slh_wots)
       (i32.mul (local.get $len) (local.get $n)) (local.get $out)))
 
+  (func $slh_fors_addresses (param $addr i32) (param $right_addr i32)
+    (param $type i32) (param $keypair i32) (param $index i32)
+    (call $slh_type (local.get $addr) (local.get $type) (local.get $keypair))
+    (call $sig_store_be (i32.add (local.get $addr) (i32.const 28)) (local.get $index))
+    (memory.copy (local.get $right_addr) (local.get $addr) (i32.const 32))
+    (call $sig_store_be (i32.add (local.get $right_addr) (i32.const 28))
+      (i32.add (local.get $index) (i32.const 1))))
+
   ;; Stack treehash for both XMSS (type 2) and an aligned FORS tree (type 3).
   (func $slh_build_tree (param $n i32) (param $height i32) (param $first i32)
     (param $type i32) (param $keypair i32) (param $target i32) (param $secret i32)
     (param $sig i32) (param $out i32)
     (local $addr i32) (local $i i32) (local $count i32) (local $top i32)
     (local $node i32) (local $left i32) (local $idx i32) (local $level i32) (local $path i32)
+    (local $right i32) (local $right_addr i32)
     (local.set $addr (call $slh_addr (local.get $n)))
     (local.set $count (i32.shl (i32.const 1) (local.get $height)))
     (local.set $top (global.get $slh_stack))
+    (if (i32.eq (local.get $type) (i32.const 3))
+      (then
+        (memory.copy (global.get $slh_pair) (global.get $slh_work) (local.get $n))
+        (local.set $right_addr (i32.add (global.get $slh_pair) (local.get $n)))))
     (if (local.get $sig) (then
       (local.set $path (i32.add (local.get $sig)
         (i32.mul (local.get $n) (select
@@ -185,16 +198,25 @@
             (local.get $sig) (i32.eq (local.get $i) (local.get $target))
             (local.get $node)))
         (else
-          (local.set $idx (i32.add (local.get $first) (local.get $i)))
-          (call $slh_type (local.get $addr) (i32.const 6) (local.get $keypair))
-          (call $sig_store_be (i32.add (local.get $addr) (i32.const 28)) (local.get $idx))
-          (call $slh_tweak (local.get $n) (local.get $secret) (local.get $n) (local.get $node))
-          (if (local.get $sig) (then
-            (call $sig_copy_if (local.get $sig) (local.get $node) (local.get $n)
-              (i32.eq (local.get $i) (local.get $target)))))
-          (call $slh_type (local.get $addr) (i32.const 3) (local.get $keypair))
-          (call $sig_store_be (i32.add (local.get $addr) (i32.const 28)) (local.get $idx))
-          (call $slh_tweak (local.get $n) (local.get $node) (local.get $n) (local.get $node))))
+          ;; An even leaf has no sibling merge. Precompute its odd sibling in
+          ;; the next stack slot for the following iteration.
+          (if (i32.eqz (i32.and (local.get $i) (i32.const 1)))
+            (then
+              (local.set $idx (i32.add (local.get $first) (local.get $i)))
+              (local.set $right (local.get $top))
+              (call $slh_fors_addresses (local.get $addr) (local.get $right_addr)
+                (i32.const 6) (local.get $keypair) (local.get $idx))
+              (call $slh_tweak_pair (local.get $n) (local.get $secret) (local.get $secret)
+                (local.get $node) (local.get $right))
+              (if (local.get $sig) (then
+                (call $sig_copy_if (local.get $sig) (local.get $node) (local.get $n)
+                  (i32.eq (local.get $i) (local.get $target)))
+                (call $sig_copy_if (local.get $sig) (local.get $right) (local.get $n)
+                  (i32.eq (i32.add (local.get $i) (i32.const 1)) (local.get $target)))))
+              (call $slh_fors_addresses (local.get $addr) (local.get $right_addr)
+                (i32.const 3) (local.get $keypair) (local.get $idx))
+              (call $slh_tweak_pair (local.get $n) (local.get $node) (local.get $right)
+                (local.get $node) (local.get $right))))))
       (local.set $idx (local.get $i))
       (local.set $level (i32.const 0))
       (block $next
@@ -366,7 +388,8 @@
       (i32.sub (i32.load8_u offset=1 (local.get $p)) (i32.const 1)) (i64.const 0))
     (call $slh_build_tree (local.get $n) (i32.load8_u offset=2 (local.get $p))
       (i32.const 0) (i32.const 2) (i32.const 0) (i32.const -1) (local.get $seeds) (i32.const 0)
-      (i32.add (local.get $secret) (i32.mul (i32.const 3) (local.get $n)))))
+      (i32.add (local.get $secret) (i32.mul (i32.const 3) (local.get $n))))
+    (call $sig_clear_workspace))
 
   (func (export "slh_sign") (param $id i32) (param $message i32) (param $len i32)
     (param $key i32) (param $random i32) (param $sig i32) (param $work i32)
@@ -383,7 +406,8 @@
     (call $sig_hash (local.get $work) (i32.add (local.get $two_n) (local.get $len))
       (local.get $sig) (local.get $n))
     (call $slh_walk (local.get $p) (local.get $message) (local.get $len)
-      (local.get $pk) (local.get $sig) (local.get $key) (local.get $work)))
+      (local.get $pk) (local.get $sig) (local.get $key) (local.get $work))
+    (call $sig_clear_workspace))
 
   (func (export "slh_verify") (param $id i32) (param $message i32) (param $len i32)
     (param $key i32) (param $sig i32) (param $work i32) (result i32)
@@ -393,4 +417,5 @@
     (local.set $n (i32.load8_u (local.get $p)))
     (call $slh_walk (local.get $p) (local.get $message) (local.get $len)
       (local.get $key) (local.get $sig) (i32.const 0) (local.get $work))
-    (call $sig_equal (global.get $slh_node) (i32.add (local.get $key) (local.get $n)) (local.get $n)))
+    (call $sig_equal (global.get $slh_node) (i32.add (local.get $key) (local.get $n)) (local.get $n))
+    (call $sig_clear_workspace))

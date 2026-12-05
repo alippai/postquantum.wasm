@@ -38,8 +38,9 @@ function bindPreparedKey(module, prefix, secretKey, ciphertextBytes) {
   const wasm = new WebAssembly.Instance(module).exports;
   const prepare = wasm[prefix + "_prepare_decapsulation"];
   const decapsulate = wasm[prefix + "_decapsulate_prepared"];
+  const base = wasm[prefix + "_io_base"].value;
   const { memory, pointers: [stagedKey, ciphertext, shared, prepared], end } =
-    reserveArena(wasm, wasm[prefix + "_io_base"].value, [
+    reserveArena(wasm, base, [
       secretKey.length, ciphertextBytes, SHARED_SECRET_BYTES, wasm[prefix + "_prepared_key_bytes"].value,
     ]);
   let ready = false;
@@ -48,19 +49,23 @@ function bindPreparedKey(module, prefix, secretKey, ciphertextBytes) {
     ready = prepare(stagedKey, prepared) === 1;
     if (!ready) throw new RangeError("Invalid KEM secret key encoding");
   } finally {
-    wasm.signature_wipe_io(SCRATCH_BASE, (ready ? prepared : end) - SCRATCH_BASE);
+    const start = ready ? base : SCRATCH_BASE;
+    wasm.signature_wipe_io(start, (ready ? prepared : end) - start);
   }
 
   return {
     decapsulate(input) {
       if (!ready) throw new Error("KEM decapsulator has been destroyed");
       checkBytes(input, "Ciphertext", ciphertextBytes);
+      let finished = false;
       try {
         memory.set(input, ciphertext);
-        decapsulate(ciphertext, prepared, shared);
+        finished = decapsulate(ciphertext, prepared, shared) === 1;
+        if (!finished) throw new Error("Prepared KEM decapsulation failed");
         return memory.slice(shared, shared + SHARED_SECRET_BYTES);
       } finally {
-        wasm.signature_wipe_io(SCRATCH_BASE, prepared - SCRATCH_BASE);
+        const start = finished ? base : SCRATCH_BASE;
+        wasm.signature_wipe_io(start, prepared - start);
       }
     },
     destroy() {
@@ -79,15 +84,21 @@ function bindCore(module, algorithm) {
   const encapsulate = wasm[prefix + "_encapsulate"];
   const decapsulate = wasm[prefix + "_decapsulate"];
 
-  const { memory, pointers: [seed, pk, sk, ct, shared], end } = reserveArena(wasm, wasm[prefix + "_io_base"].value, [
+  const base = wasm[prefix + "_io_base"].value;
+  const { memory, pointers: [seed, pk, sk, ct, shared], end } = reserveArena(wasm, base, [
     Math.max(keyGenBytes, encapsulateBytes), publicKeyBytes, secretKeyBytes, ciphertextBytes, SHARED_SECRET_BYTES,
   ]);
 
   function run(operation) {
+    let finished = false;
     try {
-      return operation();
+      const result = operation();
+      finished = true;
+      return result;
     } finally {
-      wasm.signature_wipe_io(SCRATCH_BASE, end - SCRATCH_BASE);
+      // Wasm erases its own scratch on normal returns. Keep full cleanup after traps.
+      const start = finished ? base : SCRATCH_BASE;
+      wasm.signature_wipe_io(start, end - start);
     }
   }
 

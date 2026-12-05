@@ -17,6 +17,10 @@
     (call $sig_clear_workspace)
     (memory.fill (local.get $ptr) (i32.const 0) (local.get $size)))
 
+  (func $clear_polynomial_workspace (param $end i32)
+    (call $sponge_clear_workspace)
+    (memory.fill (global.get $sig_base) (i32.const 0) (i32.sub (local.get $end) (global.get $sig_base))))
+
   (func $select_masked (param $yes i32) (param $no i32) (param $condition i32) (result i32)
     (i32.xor (local.get $no) (i32.and (i32.xor (local.get $yes) (local.get $no))
       (i32.sub (i32.const 0) (local.get $condition)))))

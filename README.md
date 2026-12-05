@@ -1,115 +1,91 @@
 # postquantum.wasm
 
-Single-threaded post-quantum cryptography and SHA-3 for browsers. The 26.9 kB Wasm module combines hand-written WAT, SIMD, bulk memory operations, and a shared Keccak permutation with zero host imports. JavaScript supplies entropy, validates arguments, and moves bytes across the Wasm boundary.
+Browser cryptography in a single, hand-written SIMD Wasm module. It runs on one thread with zero host imports. JavaScript supplies randomness and handles byte buffers.
 
-## Build and validate
+| Purpose | Algorithms |
+| --- | --- |
+| Hash and XOF | SHA3-512, SHAKE128, SHAKE256 |
+| Signatures | ML-DSA-87, SLH-DSA-SHAKE, XMSS-SHAKE256 |
+| Key encapsulation | ML-KEM-1024, HQC-5, Classic McEliece 8192128, FrodoKEM-1344-SHAKE |
 
-```sh
-npm ci
-npm test
-npm start
-```
+## Use
 
-Use Node.js 22 or later. `npm test` builds the module and runs the test suite. `npm start` serves the SHAKE256 and SHA3-512 validation page on loopback.
-
-## SHA3-512 and SHAKE
+Run `npm ci` and `npm run build` with Node.js 22 or later. Load `dist/shake256.wasm` as an `ArrayBuffer` or `Uint8Array`. The factories initialize the module and return synchronous APIs.
 
 ```js
 import { instantiateShake256 } from "./src/shake256.mjs";
+import { instantiateMlDsa87 } from "./src/ml-dsa-87.mjs";
 
 const hashes = await instantiateShake256(wasmBytes);
-const digest = hashes.sha3_512(message);     // 64 bytes
-const xof = hashes.createShake256Stream();
-try {
-  xof.update(firstChunk);
-  xof.update(secondChunk);
-  xof.readInto(new Uint8Array(64));
-} finally {
-  xof.destroy();
-}
-```
+const digest = hashes.sha3_512(message);
 
-`sha3_512Into` fills a 64-byte destination. `shake256(input, outputBytes)` takes an explicit output length and `shake256Into` takes it from the destination. The `shake256Bits` and `shake256BitsInto` methods pack the first bit into the low bit of the first byte. Input can be a `Uint8Array` or `ArrayBuffer`. Supply `maxInputBytes` and `maxOutputBytes` together to reserve one-shot Wasm memory at initialization.
-
-`createShake128Stream` and `createShake256Stream` absorb bytes with `update` and squeeze successive output with `read` or `readInto`. The first squeeze finalizes absorption, and an explicit `finalize()` is also available. Each stream reserves its staging buffer at creation, using 16 KiB by default. `createSha3_512Stream` supplies a single `digest()` or `digestInto()` and clears its state after producing the digest.
-
-Choose the total XOF output length from public protocol parameters. For the full FIPS 202 collision strengths, use at least 32 bytes for SHAKE128 and 64 bytes for SHAKE256. Applications that compare secret-derived values should check the full agreed length without stopping at the first differing byte. Individual squeeze calls can split that output into any number of bytes. [FIPS 202](docs/nist/NIST.FIPS.202.pdf) · [October 2026 streaming interface draft](https://csrc.nist.gov/pubs/sp/800/185/r1/ipd)
-
-## Signatures and KEMs
-
-```js
-import { instantiateMlDsa87 } from "./src/ml-dsa-87.mjs";
-import { instantiateKem } from "./src/kem.mjs";
-
-const dsa = await instantiateMlDsa87(wasmBytes, { maxMessageBytes: 65536 });
+const dsa = await instantiateMlDsa87(wasmBytes);
 const { publicKey, secretKey } = dsa.keyGen();
 const signature = dsa.sign(message, secretKey);
 const valid = dsa.verify(message, signature, publicKey);
-
-const kem = await instantiateKem(wasmBytes, "ML-KEM-1024");
-const keys = kem.keyGen();
-const { ciphertext, sharedSecret } = kem.encapsulate(keys.publicKey);
-const recovered = kem.decapsulate(ciphertext, keys.secretKey);
 ```
 
-ML-DSA-87 uses 2,592-byte public keys, 4,896-byte expanded secret keys, and 4,627-byte signatures. It supports hedged signing by default, deterministic signing with `{ deterministic: true }`, and contexts of up to 255 bytes. `signPrehashed` and `verifyPrehashed` take caller-computed digests. Use SHA3-512, SHA-512, or 64 bytes of SHAKE256 to preserve category 5 prehash strength. [FIPS 204](docs/nist/NIST.FIPS.204.pdf)
-
-ML-DSA keeps polynomial work in fixed Wasm scratch and clears it after use. Reserving `maxMessageBytes` also fixes I/O memory at initialization. Signing checks all coefficients before deciding whether to retry. FIPS 204 sampling and signing retries still vary in runtime. The signing limit is 821 trials per the July 2026 errata. The implementation has no independent side-channel audit. [NIST FIPS 204 and errata](https://csrc.nist.gov/pubs/fips/204/final)
-
-The other signature APIs cover all six [SLH-DSA-SHAKE](src/slh-dsa-shake.mjs) sets and the six single-tree [XMSS-SHAKE256](src/xmss-shake256.mjs) sets. XMSS signers retain the tree and leaf counter in a private instance. The [KEM adapter](src/kem.mjs) also supports HQC-5 (HQC-256), Classic McEliece 8192128, and FrodoKEM-1344-SHAKE. ML-KEM and HQC can prepare a private decapsulator for reuse.
+- **Hashing.** SHA3-512 returns 64 bytes. SHAKE256 supports caller-sized output and bit strings. The stream factories expose `update`, followed by `read` or `readInto` for SHAKE and `digest` or `digestInto` for SHA3-512. Call `destroy()` when finished with a SHAKE stream. [Hash API](src/shake256.mjs)
+- **Signatures.** ML-DSA and SLH-DSA support contexts and caller-computed prehashes. XMSS keeps each key's leaf counter in its own instance and erases the seeds on exhaustion or `destroy()`. [ML-DSA](src/ml-dsa-87.mjs) · [SLH-DSA](src/slh-dsa-shake.mjs) · [XMSS](src/xmss-shake256.mjs)
+- **KEMs.** Use `instantiateKem(wasmBytes, algorithm)` for `keyGen`, `encapsulate`, and `decapsulate`. ML-KEM and HQC also offer `prepareDecapsulator(secretKey)` for repeated use. Destroy the prepared instance when finished. [KEM API](src/kem.mjs)
 
 ## Benchmarks
 
-In Chrome, postquantum.wasm led the portable libraries tested in SHA3-512 latency and ML-DSA-87 key generation and verification. It also had the smallest measured raw Wasm payload.
+The full module is **28.43 kB raw** and **12.58 kB Brotli**. In the Chrome sample it led the portable libraries tested on ML-DSA-87 key generation, signing, and verification.
 
-### Wasm payload size
+### Wasm payload size (kB)
 
-Sizes are in kB. The AWASM entry covers its decoded Keccak binary.
-
-| Wasm payload | Raw | Gzip | Brotli |
+| Binary | Raw | Gzip | Brotli |
 | --- | ---: | ---: | ---: |
-| **postquantum.wasm** | 26.88 | 13.60 | 11.94 |
+| **postquantum.wasm** | 28.43 | 14.34 | 12.58 |
 | AWASM Keccak | 49.17 | 13.24 | 8.26 |
 | fips-crypto | 259.22 | 69.26 | 51.41 |
 
 ### Hash latency
 
-Both functions produce 64 bytes in this benchmark.
-
 | Implementation | SHA3-512<br>32 B (µs) | SHA3-512<br>1 MiB (ms) | SHAKE256<br>32 B (µs) | SHAKE256<br>1 MiB (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| **postquantum.wasm** | 0.93 | 8.84 | 0.91 | 5.24 |
-| Noble (JS) | 7.50 | 86.86 | 7.57 | 45.85 |
-| Noble + AWASM | 1.00 | 9.09 | 1.04 | 4.85 |
-| WebPQC (JS) | 8.47 | 73.30 | 8.39 | 42.66 |
-| OpenSSL (native) | 2.83 | 7.04 | 3.16 | 3.70 |
+| **postquantum.wasm** | 0.83 | 9.21 | 0.89 | 4.98 |
+| Noble (JS) | 7.90 | 119.57 | 11.05 | 61.75 |
+| Noble + AWASM | 1.04 | 9.04 | 1.02 | 4.88 |
+| WebPQC (JS) | 8.32 | 76.39 | 8.27 | 40.22 |
+| OpenSSL (native) | 2.97 | 7.10 | 3.20 | 3.87 |
 
-### ML-DSA-87 latency
-
-Times are in milliseconds per operation, with 32-byte messages and fresh signing randomness.
+### ML-DSA-87 latency (ms)
 
 | Implementation | Key generation | Sign | Verify |
 | --- | ---: | ---: | ---: |
-| **postquantum.wasm** | 0.404 | 1.714 | 0.447 |
-| Noble (JS) | 3.631 | 11.946 | 3.819 |
-| Noble + AWASM | 2.390 | 14.603 | 3.026 |
-| fips-crypto | 0.646 | 1.455 | 0.518 |
-| WebPQC (JS, preloaded keys) | 1.525 | 3.280 | 0.576 |
-| Chrome WebCrypto (built-in) | 0.215 | 0.468 | 0.168 |
-| OpenSSL (native) | 0.459 | 1.856 | 0.458 |
+| **postquantum.wasm** | 0.494 | 1.505 | 0.457 |
+| Noble (JS) | 4.893 | 11.610 | 3.916 |
+| Noble + AWASM | 2.384 | 13.878 | 3.026 |
+| fips-crypto | 0.614 | 1.586 | 0.507 |
+| WebPQC (JS, preloaded keys) | 1.459 | 3.384 | 0.548 |
+| Chrome WebCrypto | 0.241 | 0.459 | 0.170 |
+| OpenSSL (native) | 0.470 | 1.889 | 0.446 |
+
+### KEM latency in Node.js (ms)
+
+| Algorithm | Key generation | Encapsulate | Decapsulate |
+| --- | ---: | ---: | ---: |
+| ML-KEM-1024 | 0.069 | 0.077 | 0.092 |
+| HQC-5 | 3.42 | 6.82 | 13.99 |
+| FrodoKEM-1344-SHAKE | 11.50 | 11.37 | 11.22 |
+| Classic McEliece 8192128 | — | 0.164 | 34.19 |
 
 <details>
-<summary>Benchmark setup and versions</summary>
+<summary>Benchmark setup</summary>
 
-- Timings are medians of five warmed batches on an AMD Ryzen AI 9 HX 370. The browser runs used headless Chrome 158. The native baseline used OpenSSL 3.5.9 via Node.js 26.14.0.
-- Wasm compression used gzip level 9 and Brotli quality 11.
-- The Noble JS entries use Noble Hashes 2.4.0 and Noble PQ 0.7.1. The AWASM entry uses the pinned Noble branch with AWASM 0.1.4. [Noble](https://github.com/paulmillr/noble-post-quantum) · [AWASM branch](https://github.com/paulmillr/noble-post-quantum/tree/92729683d47031e81489a5d6d7984c68dc7bde46)
-- The other library entries use fips-crypto 1.0.0, WebPQC hashes from `@webpqc/mlkem` 3.0.0, and `@webpqc/mldsa` 0.1.0. [fips-crypto](https://github.com/fzheng/fips-crypto) · [WebPQC](https://github.com/dajiaji/webpqc)
+- Medians of warmed batches on an AMD Ryzen AI 9 HX 370. Browser runs use headless Chrome 158. Native OpenSSL 3.5.9 and the KEM sample use Node.js 26.14.0.
+- Hashes produce 64 bytes. ML-DSA signs 32-byte messages using fresh randomness. KEM decapsulation includes key expansion.
+- Binary sizes use gzip level 9 and Brotli quality 11. AWASM size covers its decoded Keccak binary.
+- Noble Hashes 2.4.0, Noble PQ 0.7.1, AWASM 0.1.4, fips-crypto 1.0.0, WebPQC hashes 3.0.0, and WebPQC ML-DSA 0.1.0. [Noble](https://github.com/paulmillr/noble-post-quantum) · [AWASM branch](https://github.com/paulmillr/noble-post-quantum/tree/92729683d47031e81489a5d6d7984c68dc7bde46) · [fips-crypto](https://github.com/fzheng/fips-crypto) · [WebPQC](https://github.com/dajiaji/webpqc)
 
 </details>
 
-## Test vectors
+## Validation and security
 
-- SHAKE256 and SHA3-512 use 5,364 NIST CAVP vectors and Monte Carlo checkpoints. [CAVP downloads](https://csrc.nist.gov/projects/cryptographic-algorithm-validation-program/secure-hashing)
-- ML-DSA-87 covers all 205 pinned ACVP cases, including pure, prehashed, and internal modes. ML-KEM-1024 and SLH-DSA-SHAKE use the same upstream revision. [Pinned NIST ACVP samples](https://github.com/usnistgov/ACVP-Server/tree/975de31eb83d87039ec88934fdc47d8c312b892d/gen-val/json-files)
-- XMSS uses reference-generated single-tree fixtures. The KEM team vectors cover HQC v5.1, Classic McEliece Round 4, and salted FrodoKEM. [XMSS](https://github.com/post-quantum-cryptography/KAT/tree/f238e347b1323344208eb316df9993c923334817/XMSS) · [HQC](https://gitlab.com/pqc-hqc/hqc/-/tree/bd3ed177e883aa04ba2db6b029599d662f88ca6f/kats/ref/hqc-5) · [Classic McEliece](https://classic.mceliece.org/nist/mceliece-kat-20221023.tar.gz) · [FrodoKEM](https://github.com/microsoft/PQCrypto-LWEKE/blob/a2f9dec8917ccc3464b3378d46b140fa7353320d/FrodoKEM/KAT/PQCkemKAT_43088_shake.rsp)
+`npm test` checks 5,364 NIST hash vectors and checkpoints, all 205 pinned ML-DSA-87 cases, and ML-KEM, SLH-DSA, XMSS, HQC, McEliece, and FrodoKEM fixtures. `npm start` serves the hash validation page locally. [CAVP](https://csrc.nist.gov/projects/cryptographic-algorithm-validation-program/secure-hashing) · [ACVP](https://github.com/usnistgov/ACVP-Server/tree/975de31eb83d87039ec88934fdc47d8c312b892d/gen-val/json-files) · [XMSS fixtures](https://github.com/post-quantum-cryptography/KAT/tree/f238e347b1323344208eb316df9993c923334817/XMSS) · [KEM fixtures](tests/kem)
+
+Choose XOF output lengths from public protocol parameters. Use at least 32 bytes from SHAKE128 or 64 bytes from SHAKE256 for their full collision strengths. [FIPS 202](docs/nist/NIST.FIPS.202.pdf)
+
+The adapters keep live Wasm memory private and clear temporary buffers. Rejection sampling and ML-DSA signing retries can vary in runtime. Use the prepared HQC decapsulator for repeated decapsulation with one key to keep seed expansion outside that path. The implementation has no independent side-channel audit. [FIPS 204](docs/nist/NIST.FIPS.204.pdf) · [HQC v5.1](https://pqc-hqc.org/doc/hqc_specifications_v5.1.pdf)

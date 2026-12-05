@@ -165,3 +165,35 @@ test("streaming SHA3-512 digests once even with a one-byte staging buffer", asyn
   }
   assert.deepEqual(api.createSha3_512Stream().digest(), api.sha3_512(new Uint8Array()));
 });
+
+test("hash copies use typed-array intrinsics and clear one-shot staging", async (t) => {
+  let memory;
+  const instantiate = WebAssembly.instantiate;
+  t.mock.method(WebAssembly, "instantiate", async bytes => {
+    const result = await instantiate(bytes);
+    memory = new Uint8Array(result.instance.exports.memory.buffer);
+    return result;
+  });
+  const api = await instantiateShake256(wasm);
+  const secret = Uint8Array.of(0x19, 0x32, 0x64);
+  class Destination extends Uint8Array {
+    set() { assert.fail("A caller method received the staged output"); }
+    get byteLength() { assert.fail("A caller getter was invoked"); }
+  }
+  const output = new Destination(64);
+  assert.equal(api.shake256Into(secret, output), output);
+  assert.deepEqual(new Uint8Array(output), digest(secret, 64));
+  assert.equal(api.sha3_512Into(secret, output), output);
+  assert.deepEqual(new Uint8Array(output), new Uint8Array(createHash("sha3-512").update(secret).digest()));
+  assert.ok(memory.subarray(0, 552).every(value => value === 0));
+  assert.ok(memory.subarray(1024, 1104).every(value => value === 0));
+
+  const stream = api.createShake256Stream({ chunkBytes: 17 });
+  try {
+    stream.update(secret);
+    assert.equal(stream.readInto(output), output);
+    assert.deepEqual(new Uint8Array(output), digest(secret, 64));
+  } finally {
+    stream.destroy();
+  }
+});

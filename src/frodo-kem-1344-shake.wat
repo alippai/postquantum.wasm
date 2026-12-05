@@ -1,6 +1,6 @@
   ;; Salted FrodoKEM-1344-SHAKE. Native matrix elements are little-endian u16.
   ;; Wasm i16x8 arithmetic supplies reduction modulo 2^16.
-  (global (export "frodo_io_base") i32 (i32.const 131072))
+  (global $frodo_io_base (export "frodo_io_base") i32 (i32.const 131072))
   (global $frodo_frame i32 (i32.const 16384)) ;; pkh || mu || salt
   (global $frodo_g i32 (i32.const 16512)) ;; seedSE || k
   (global $frodo_input i32 (i32.const 16608)) ;; Noise domain or row index and seedA
@@ -105,6 +105,7 @@
     (memory.copy (i32.add (local.get $sk) (i32.const 32)) (local.get $pk) (i32.const 21520))
     (memory.copy (i32.add (local.get $sk) (i32.const 21552)) (global.get $frodo_noise) (i32.const 21504))
     (call $sig_hash (local.get $pk) (i32.const 21520) (i32.add (local.get $sk) (i32.const 43056)) (i32.const 32))
+    (call $clear_polynomial_workspace (global.get $frodo_io_base))
     (i32.const 1))
 
   ;; Accumulate a row of A into all eight rows of S' * A + E'.
@@ -206,6 +207,7 @@
     (memory.copy (i32.add (global.get $frodo_final) (i32.const 21696))
       (i32.add (global.get $frodo_g) (i32.const 64)) (i32.const 32))
     (call $sig_hash (global.get $frodo_final) (i32.const 21728) (local.get $key) (i32.const 32))
+    (call $clear_polynomial_workspace (global.get $frodo_io_base))
     (i32.const 1))
 
   (func (export "frodo_decapsulate") (param $ct i32) (param $sk i32) (param $key i32) (result i32)
@@ -219,4 +221,5 @@
       (i32.add (global.get $frodo_g) (i32.const 64)) (local.get $sk)
       (call $sig_equal (local.get $ct) (global.get $frodo_trial) (i32.const 21696)))
     (call $sig_hash (global.get $frodo_final) (i32.const 21728) (local.get $key) (i32.const 32))
+    (call $clear_polynomial_workspace (global.get $frodo_io_base))
     (i32.const 1))

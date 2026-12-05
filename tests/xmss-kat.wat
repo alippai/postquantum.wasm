@@ -1,0 +1,16 @@
+  ;; Vector harness only. The published module has no caller-selected signer.
+  (export "xmss_test_sign_at" (func $xmss_sign_at))
+
+  (func (export "xmss_test_initial_key") (param $out i32)
+    (local $p i32) (local $n i32) (local $key i32) (local $root i32)
+    (local.set $p (i32.load offset=4 (global.get $xmss_state)))
+    (if (i32.eqz (local.get $p)) (then (return)))
+    (local.set $n (i32.load8_u offset=1 (local.get $p)))
+    (call $sig_store_be (local.get $out) (i32.load8_u (local.get $p)))
+    (i32.store offset=4 align=1 (local.get $out) (i32.const 0))
+    (local.set $key (i32.add (local.get $out) (i32.const 8)))
+    (local.set $root (i32.add (local.get $key) (i32.shl (local.get $n) (i32.const 1))))
+    (memory.copy (local.get $key) (call $xmss_base_key) (i32.shl (local.get $n) (i32.const 1)))
+    (memory.copy (i32.add (local.get $root) (local.get $n))
+      (i32.add (call $xmss_base_key) (i32.shl (local.get $n) (i32.const 1))) (local.get $n))
+    (memory.copy (local.get $root) (global.get $xmss_root) (local.get $n)))

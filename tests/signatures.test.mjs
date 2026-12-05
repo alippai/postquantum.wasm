@@ -9,6 +9,7 @@ import { createXmssShake256, xmssShake256Internal } from "../src/xmss-shake256.m
 
 const wasm = await readFile(new URL("../dist/shake256.wasm", import.meta.url));
 const shake = await instantiateShake256(wasm);
+const xmssFixtures = await instantiateShake256(await readFile(new URL("../dist/shake256-test.wasm", import.meta.url)));
 const slhRoot = new URL("./nist/slh-dsa-shake/", import.meta.url);
 const xmssRoot = new URL("./xmss/", import.meta.url);
 const xmssDirs = (await readdir(xmssRoot)).filter(name => name.includes("-SHAKE256-"));
@@ -47,6 +48,7 @@ function prehash(message, name) {
 test("standalone signature Wasm uses fixed scratch and can wipe staged bytes", async () => {
   const module = await WebAssembly.compile(wasm);
   assert.deepEqual(WebAssembly.Module.imports(module), []);
+  assert.ok(WebAssembly.Module.exports(module).every(({ name }) => !name.startsWith("xmss_test_")));
   const raw = new WebAssembly.Instance(module).exports;
   const { cases } = (await slhVectors("keyGen")).find(item => item.group.parameterSet === "SLH-DSA-SHAKE-128f");
   const { input, expected } = cases[0];
@@ -62,9 +64,9 @@ test("standalone signature Wasm uses fixed scratch and can wipe staged bytes", a
   memory.set(bytes(input.pkSeed), base + 2 * n);
   raw.slh_keygen(1, base, key);
   match(memory.subarray(key, end), expected.sk, "raw Wasm key generation");
-  raw.signature_wipe_io(base, end - base);
   assert.ok(memory.subarray(0, 552).every(value => value === 0));
   assert.ok(memory.subarray(1024, 8192).every(value => value === 0));
+  raw.signature_wipe_io(base, end - base);
   assert.ok(memory.subarray(base, end).every(value => value === 0));
   assert.equal(memory[8192], 0xa5);
 });
@@ -158,7 +160,7 @@ test("XMSS SHAKE256 key generation for both digest sizes", async () => {
   for (const name of xmssDirs.filter(dir => dir.startsWith("XMSS-keyGen-") && dir.endsWith("-H10"))) {
     const [{ group, cases }] = await vectorPair(new URL(`${name}/`, xmssRoot));
     const { input, expected } = cases[0];
-    const core = xmssShake256Internal(shake, group.param ?? "XMSS-SHAKE256_10_192");
+    const core = xmssShake256Internal(xmssFixtures, group.param ?? "XMSS-SHAKE256_10_192");
     const { n } = core;
     const raw = input.seed !== undefined;
     const seed = bytes(input.seed);
@@ -174,7 +176,7 @@ test("XMSS SHAKE256 known-answer signatures", async t => {
   let count = 0;
   for (const name of xmssDirs.filter(dir => dir.startsWith("XMSS-sigGen-"))) {
     const [{ group, cases }] = await vectorPair(new URL(`${name}/`, xmssRoot));
-    const core = xmssShake256Internal(shake, group.param);
+    const core = xmssShake256Internal(xmssFixtures, group.param);
     const key = core.keyGen(bytes(group.S_XMSS), bytes(group.SK_PRF), bytes(group.I));
     match(key.publicKey.subarray(4, 4 + core.n), group.PK_root, `${name} root`);
     for (const { input, expected } of cases) {
@@ -232,4 +234,21 @@ test("XMSS signer advances each leaf index and rejects signing after exhaustion"
   assert.deepEqual(lastSignature.subarray(0, 4), Uint8Array.of(0, 0, 3, 255));
   assert.equal(api.verify(second, lastSignature, publicKey), true);
   assert.throws(() => signer.sign(second), /exhausted/);
+  signer.destroy();
+  assert.equal(signer.remainingSignatures, 0);
+});
+
+test("destroying a raw XMSS signer clears its seeds and disables signing", async () => {
+  const { instance: { exports: raw } } = await WebAssembly.instantiate(wasm);
+  const n = 24;
+  const base = raw.signature_io_base.value + (2 * 1024 - 1) * n;
+  raw.memory.grow(1);
+  const memory = new Uint8Array(raw.memory.buffer);
+  memory.fill(0x31, base, base + 3 * n);
+  raw.xmss_keygen(3, base, base + 3 * n);
+  assert.equal(raw.xmss_remaining(), 1024);
+  raw.xmss_destroy();
+  assert.equal(raw.xmss_remaining(), 0);
+  assert.ok(memory.subarray(8192, 8352).every(value => value === 0));
+  assert.equal(raw.xmss_sign(base, 0, base, base), 1);
 });

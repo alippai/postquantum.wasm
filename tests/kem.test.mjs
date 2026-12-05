@@ -127,6 +127,13 @@ test("KEM factories expose fixed-size byte arrays and isolate results between ca
   const hqcKeys = hqc.keyGen();
   const encapsulated = hqc.encapsulate(hqcKeys.publicKey);
   assert.deepEqual(hqc.decapsulate(encapsulated.ciphertext, hqcKeys.secretKey), encapsulated.sharedSecret);
+  const noncanonicalKey = hqcKeys.publicKey.slice();
+  noncanonicalKey[7236] |= 128;
+  assert.throws(() => hqc.encapsulate(noncanonicalKey), /Invalid KEM public key encoding/);
+  const noncanonicalCiphertext = encapsulated.ciphertext.slice();
+  noncanonicalCiphertext[7204] |= 128;
+  assert.equal(hex(hqc.decapsulate(noncanonicalCiphertext, hqcKeys.secretKey)),
+    hex(rejection("HQC-5", hqcKeys.publicKey, hqcKeys.secretKey, noncanonicalCiphertext)));
   assert.deepEqual(mlKem.decapsulate(ciphertext, secretKey), sharedSecret);
 });
 
@@ -152,4 +159,34 @@ test("Prepared ML-KEM and HQC decapsulators own their keys and preserve implicit
     prepared.destroy();
     assert.throws(() => prepared.decapsulate(new Uint8Array(api.ciphertextBytes)), /destroyed/);
   }
+});
+
+test("raw HQC clears working memory and preserves its prepared key and outputs", async () => {
+  const { instance: { exports: raw } } = await WebAssembly.instantiate(wasm);
+  const base = raw.hqc_io_base.value;
+  const seed = base;
+  const pk = seed + 48;
+  const sk = pk + 7237;
+  const ct = sk + 32;
+  const shared = ct + 14421;
+  const prepared = shared + 32;
+  raw.memory.grow(3);
+  const memory = new Uint8Array(raw.memory.buffer);
+  const cleared = () => {
+    assert.ok(memory.subarray(0, 552).every(value => value === 0));
+    assert.ok(memory.subarray(16384, base).every(value => value === 0));
+  };
+  memory.fill(0x5a, seed, pk);
+  assert.equal(raw.hqc_keygen(seed, pk, sk), 1);
+  cleared();
+  assert.equal(raw.hqc_prepare_decapsulation(sk, prepared), 1);
+  cleared();
+  const savedKey = memory.slice(prepared, prepared + raw.hqc_prepared_key_bytes.value);
+  assert.equal(raw.hqc_encapsulate(seed, pk, ct, shared), 1);
+  cleared();
+  const expected = memory.slice(shared, shared + 32);
+  assert.equal(raw.hqc_decapsulate_prepared(ct, prepared, shared), 1);
+  cleared();
+  assert.deepEqual(memory.slice(shared, shared + 32), expected);
+  assert.deepEqual(memory.slice(prepared, prepared + savedKey.length), savedKey);
 });
