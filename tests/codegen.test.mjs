@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import wabt from "wabt";
 
-const artifact = new URL("../dist/shake256.wasm", import.meta.url);
-const symbols = new URL("../dist/shake256-codegen.wasm", import.meta.url);
+import { checkNativeOpcode } from "../scripts/native-audit.mjs";
+import { parseWat, readReleaseWasm } from "../scripts/wasm-inspection.mjs";
 
 // Indices of secret parameters. Pointers, lengths, rates and loop bounds are
 // public in these kernels. Contents read through a pointer are always secret.
@@ -19,10 +18,19 @@ const audited = new Map(Object.entries({
   ml_mod: [0],
   ml_reduce_once: [0],
   ml_reduce8: [0],
+  ml_twiddle8: [0],
   ml_mod4: [0],
+  ml_product: [],
   ml_encode: [],
   dsa_reduce: [0],
   dsa_fold: [0],
+  dsa_reduce4: [0],
+  dsa_mul4: [0, 1],
+  dsa_mont4: [0, 1],
+  dsa_butterfly4: [0, 1, 2],
+  dsa_high4: [0],
+  dsa_low4: [0, 1],
+  dsa_pack_high: [],
   select_masked: [0, 1, 2],
   kem_select: [3],
   sig_equal: [],
@@ -36,59 +44,21 @@ const audited = new Map(Object.entries({
 
 // These arithmetic helpers are straight-line and use no Wasm memory.
 const registerOnly = new Set([
-  "$ml_div_q", "$ml_mod", "$ml_reduce_once", "$ml_reduce8", "$ml_mod4",
-  "$dsa_reduce", "$dsa_fold", "$select_masked",
+  "$ml_div_q", "$ml_mod", "$ml_reduce_once", "$ml_reduce8", "$ml_twiddle8", "$ml_mod4",
+  "$dsa_reduce", "$dsa_fold", "$dsa_reduce4", "$dsa_mul4", "$dsa_mont4", "$select_masked",
+  "$dsa_high4", "$dsa_low4",
 ]);
 const straightLine = new Set([...registerOnly, "$kem_select"]);
 
-const forbiddenWasm = /^(?:i(?:32|64)\.(?:div|rem)_[su]|memory\.grow|(?:return_)?call_(?:ref|indirect))$/;
-const forbiddenNative = /^(?:i?div[bwlq]?|fi?div(?:r|p|rp)?|fsqrt|v?(?:divp[sd]|divs[sd]|sqrtp[sd]|sqrts[sd])|v\w*(?:gather|scatter)\w*)$/i;
-const unaryWasm = new Set(["any_true", "eqz", "extend_i32_u", "extract_lane", "neg", "splat", "wrap_i64"]);
-const binaryWasm = new Set([
-  "add", "and", "andnot", "eq", "extmul_high_i32x4_u", "extmul_low_i32x4_u", "ge_u", "gt_u",
-  "lt_u", "min_u", "mul", "ne", "or", "rotl", "shl", "shr_s", "shr_u", "shuffle", "sub", "xor",
+const forbiddenWasm = /^(?:i(?:32|64)\.(?:div|rem)_[su]|memory\.grow|[if]\d+x\d+\.relaxed_\w+|(?:return_)?call_(?:ref|indirect))$/;
+const unaryWasm = new Set([
+  "any_true", "eqz", "extend_i32_u", "extend_low_i8x16_u", "extend_low_i16x8_u",
+  "extract_lane", "neg", "splat", "wrap_i64",
 ]);
-
-function withoutCustomSections(binary) {
-  const chunks = [binary.subarray(0, 8)];
-  for (let start = 8; start < binary.length;) {
-    let cursor = start + 1;
-    let size = 0;
-    let shift = 0;
-    let byte;
-    do {
-      assert.ok(cursor < binary.length && shift < 35, "invalid Wasm section size");
-      byte = binary[cursor++];
-      size += (byte & 127) * 2 ** shift;
-      shift += 7;
-    } while (byte & 128);
-    const end = cursor + size;
-    assert.ok(end <= binary.length, "truncated Wasm section");
-    if (binary[start] !== 0) chunks.push(binary.subarray(start, end));
-    start = end;
-  }
-  return Buffer.concat(chunks);
-}
-
-// The parser reads only WABT's generated folded text. Quoted data and comments
-// are tokens, so the text inside them cannot look like an instruction.
-function parseWat(text) {
-  const stack = [[]];
-  const tokens = text.matchAll(/"(?:\\.|[^"\\])*"|\(;[\s\S]*?;\)|;;[^\r\n]*|[()]|[^\s()]+/g);
-  for (const [token] of tokens) {
-    if (token.startsWith(";;") || token.startsWith("(;")) continue;
-    if (token === "(") stack.push([]);
-    else if (token === ")") {
-      assert.ok(stack.length > 1, "unbalanced folded WAT");
-      const expression = stack.pop();
-      stack.at(-1).push(expression);
-    } else stack.at(-1).push(token);
-  }
-  assert.equal(stack.length, 1, "unbalanced folded WAT");
-  assert.equal(stack[0].length, 1);
-  assert.equal(stack[0][0][0], "module");
-  return stack[0][0];
-}
+const binaryWasm = new Set([
+  "add", "and", "andnot", "dot_i16x8_s", "eq", "extmul_high_i32x4_u", "extmul_low_i32x4_u", "ge_u", "gt_s", "gt_u",
+  "lt_u", "min_u", "mul", "ne", "or", "q15mulr_sat_s", "replace_lane", "rotl", "shl", "shr_s", "shr_u", "shuffle", "sub", "xor",
+]);
 
 function checkWasmInstructions(expression, label = "module") {
   const [op, ...operands] = expression;
@@ -173,7 +143,13 @@ function checkDataflow(fields, policy) {
           });
           return true;
         }
-        case "select":
+        case "select": {
+          const values = children.filter(node => node[0] !== "result");
+          assert.equal(values.length, 3, `${name}: unsupported stack operands for select`);
+          const [yes, no, condition] = values.map(check);
+          publicValue(condition, "select condition");
+          return yes || no;
+        }
         case "v128.bitselect": return evaluate(3).some(Boolean);
       }
 
@@ -204,13 +180,13 @@ function checkDataflow(fields, policy) {
   }
 }
 
-function nativeFunctions(disassembly) {
-  const result = new Map();
+function* nativeBodies(disassembly) {
   for (const section of disassembly.split("--- WebAssembly code ---")) {
     if (!/^kind: wasm function\r?$/m.test(section)) continue;
     const index = Number(section.match(/^index: (\d+)\r?$/m)?.[1]);
+    const compiler = section.match(/^compiler: (\w+)\r?$/m)?.[1];
     const [, size, text] = section.split(/^Instructions \(size = (\d+)\)\r?$/m);
-    assert.ok(Number.isInteger(index) && text && !result.has(index), "unexpected V8 code section");
+    assert.ok(Number.isInteger(index) && compiler && text, "unexpected V8 code section");
     const instructions = [];
     let bytes = 0;
     for (const line of text.split(/\r?\n/)) {
@@ -226,6 +202,14 @@ function nativeFunctions(disassembly) {
     }
     assert.ok(instructions.length > 0, `missing native instructions for function ${index}`);
     assert.equal(bytes, Number(size), `incomplete native disassembly for function ${index}`);
+    yield { index, compiler, instructions };
+  }
+}
+
+function nativeFunctions(disassembly) {
+  const result = new Map();
+  for (const { index, instructions } of nativeBodies(disassembly)) {
+    assert.ok(!result.has(index), `duplicate V8 code for function ${index}`);
     result.set(index, instructions);
   }
   return result;
@@ -233,8 +217,7 @@ function nativeFunctions(disassembly) {
 
 function checkNative(instructions, label, { branchless = false, noLinearMemory = false } = {}) {
   for (const [index, { mnemonic, operands }] of instructions.entries()) {
-    assert.ok(!forbiddenNative.test(mnemonic) && !/^rep(?:e|ne|z|nz)?\s+(?:cmps|scas)[bwlqd]?\b/i.test(`${mnemonic} ${operands}`),
-      `${label}: ${mnemonic} ${operands}`);
+    checkNativeOpcode(mnemonic, operands, label, process.arch);
     if (noLinearMemory && !/^lea[lq]?$/.test(mnemonic)) {
       // Stack slots, instruction-relative constants, and V8 isolate metadata.
       for (const [address] of operands.matchAll(/\[[^\]]+\]/g)) {
@@ -262,15 +245,19 @@ test("audit rejects secret branches, secret addresses and hardware division", ()
   const policy = new Map([["$sample", [0]]]);
   const code = body => parseWat(`(module (func $sample (param $data i32) ${body}))`).slice(1);
   assert.throws(() => checkDataflow(code("(if (local.get 0) (then (nop)))"), policy), /secret-dependent branch/);
-  assert.throws(() => checkDataflow(code("(i32.store (select (i32.const 1) (i32.const 2) (local.get 0)) (i32.const 0))"), policy), /secret-dependent memory address/);
+  assert.throws(() => checkDataflow(code("(drop (select (i32.const 1) (i32.const 2) (local.get 0)))"), policy),
+    /secret-dependent select condition/);
+  assert.throws(() => checkDataflow(code("(drop (select (result v128) (v128.const i32x4 1 1 1 1) (v128.const i32x4 2 2 2 2) (local.get 0)))"), policy),
+    /secret-dependent select condition/);
+  assert.throws(() => checkDataflow(code("(i32.store (select (local.get 0) (i32.const 2) (i32.const 1)) (i32.const 0))"), policy),
+    /secret-dependent memory address/);
   assert.throws(() => checkDataflow(code("(local $state i32) (loop (br_if 0 (local.get 1)) (local.set 1 (local.get 0)))"), policy), /secret-dependent branch/);
   assert.throws(() => checkDataflow(code("(i32.atomic.load (local.get 0))"), policy), /unsupported instruction/);
   assert.throws(() => checkWasmInstructions(parseWat("(module (func (drop (i32.rem_u (i32.const 1) (i32.const 2)))))")), /i32.rem_u/);
   assert.throws(() => checkNative([{ mnemonic: "movl", operands: "rax,[rbx+rcx*4]" }], "fixture", { noLinearMemory: true }), /unexpected native memory operand/);
 });
 
-test("Liftoff's native divide and conditional branch are detected in compiled fixtures", async () => {
-  assert.equal(process.arch, "x64", "the machine-code audit needs an x86-64 V8 build");
+test("Liftoff native divide and conditional branch fixtures", { skip: !["x64", "arm64"].includes(process.arch) }, async () => {
   const compiler = await wabt();
   const fixture = compiler.parseWat("audit-fixture.wat", `(module
     (memory 1)
@@ -284,41 +271,67 @@ test("Liftoff's native divide and conditional branch are detected in compiled fi
     const { buffer } = fixture.toBinary({});
     const functions = disassemble("--liftoff-only", "Buffer.from(process.argv[1], 'base64')", Buffer.from(buffer).toString("base64"));
     assert.equal(functions.size, 2);
-    assert.throws(() => checkNative(functions.get(0), "remainder fixture"), /\bdivl?\b/);
-    assert.throws(() => checkNative(functions.get(1), "branch fixture", { branchless: true }), /unexpected branch/);
+    assert.throws(() => checkNative(functions.get(0), "remainder fixture"), /fixture: (?:u?divl?|udiv)\b/);
+    if (process.arch === "x64") {
+      assert.throws(() => checkNative(functions.get(1), "branch fixture", { branchless: true }), /unexpected branch/);
+    }
   } finally {
     fixture.destroy();
   }
 });
 
-test("production Wasm uses fixed schedules in audited kernels and divide-free x86-64 code", async () => {
-  assert.equal(process.arch, "x64", "the machine-code audit needs an x86-64 V8 build");
-  const [production, named] = await Promise.all([readFile(artifact), readFile(symbols)]);
-  assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(production)), []);
-  const compiler = await wabt();
-  const module = compiler.readWasm(named, { readDebugNames: true });
-  let fields;
-  try {
-    assert.ok(withoutCustomSections(named).equals(withoutCustomSections(production)),
-      "debug names must describe the production instructions");
-    fields = parseWat(module.toText({ foldExprs: true, inlineExport: false })).slice(1);
-  } finally {
-    module.destroy();
-  }
-  for (const field of fields.filter(Array.isArray)) checkWasmInstructions(field);
+test("production Wasm uses fixed schedules in audited kernels", async () => {
+  const { fields } = await readReleaseWasm();
+  for (const field of fields) checkWasmInstructions(field);
   checkDataflow(fields, audited);
+});
 
+test("both V8 tiers emit divide-free native code", { skip: !["x64", "arm64"].includes(process.arch) }, async () => {
+  const { fields, release } = await readReleaseWasm();
   const names = fields.filter(field => field[0] === "func").map(field => field[1]);
   for (const [tier, flag] of [["Liftoff", "--liftoff-only"], ["optimizing", "--no-liftoff"]]) {
-    const functions = disassemble(flag, "require('node:fs').readFileSync(process.argv[1])", fileURLToPath(artifact));
+    const functions = disassemble(flag, "require('node:fs').readFileSync(process.argv[1])", fileURLToPath(release));
     assert.equal(functions.size, names.length, `${tier}: missing or extra function bodies`);
     for (const [index, name] of names.entries()) {
       assert.ok(functions.has(index), `${tier}: missing native code for ${name}`);
       checkNative(functions.get(index), `${tier} ${name} [${index}]`, {
-        branchless: straightLine.has(name),
-        noLinearMemory: registerOnly.has(name),
+        branchless: process.arch === "x64" && straightLine.has(name),
+        noLinearMemory: process.arch === "x64" && registerOnly.has(name),
       });
     }
     console.log(`${tier}: checked ${functions.size} native function bodies`);
   }
+});
+
+test("warmed V8 code remains divide-free with feedback-guided inlining", {
+  skip: !["x64", "arm64"].includes(process.arch) || Number(process.versions.node.split(".")[0]) < 24,
+}, async () => {
+  const { fields, release } = await readReleaseWasm();
+  const names = fields.filter(field => field[0] === "func").map(field => field[1]);
+  const listing = execFileSync(process.execPath, [
+    "--wasm-sync-tier-up", "--wasm-tiering-budget=10000", "--trace-wasm-inlining", "--print-wasm-code",
+    fileURLToPath(new URL("./codegen-warmup.mjs", import.meta.url)), fileURLToPath(release),
+  ], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+  assert.match(listing, /inlining direct call #\d+ to function \d+/, "no feedback-guided inlining observed");
+  const warmed = new Set();
+  const profile = new Set(["$keccak_absorb_blocks", "$ml_butterflies8", "$dsa_butterflies4"]);
+  for (const { index, compiler, instructions } of nativeBodies(listing)) {
+    if (!/^Turbo(?:Fan|shaft)$/i.test(compiler)) continue;
+    const name = names[index];
+    assert.ok(index >= 0 && index < names.length, `unknown warmed function ${index}`);
+    checkNative(instructions, `warmed ${name} [${index}]`, {
+      branchless: process.arch === "x64" && straightLine.has(name),
+      noLinearMemory: process.arch === "x64" && registerOnly.has(name),
+    });
+    warmed.add(name);
+    if (profile.has(name)) {
+      const calls = instructions.filter(({ mnemonic }) => /^(?:call|bl|blr)$/.test(mnemonic)).length;
+      const stackOperands = instructions.filter(({ operands }) => /\[(?:rbp|rsp|fp|sp|x29)\b/.test(operands)).length;
+      console.log(`${name}: ${calls} call instructions, ${stackOperands} stack-relative instructions`);
+    }
+  }
+  for (const name of ["$ml_decapsulate", "$dsa_sign_trial", "$keccak_absorb_blocks"]) {
+    assert.ok(warmed.has(name), `missing warmed code for ${name}`);
+  }
+  console.log(`warmed: checked ${warmed.size} optimized functions`);
 });

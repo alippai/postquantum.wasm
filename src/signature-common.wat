@@ -67,14 +67,14 @@
     (local.get $value))
 
   (func $sig_equal (param $a i32) (param $b i32) (param $length i32) (result i32)
-    (local $i i32) (local $diff i32)
+    (local $i i32) (local $diff i32) (local $vectors v128)
     (block $tail
       (loop $vectors
         (br_if $tail (i32.gt_u (i32.add (local.get $i) (i32.const 16)) (local.get $length)))
-        (local.set $diff (i32.or (local.get $diff)
-          (v128.any_true (v128.xor
+        (local.set $vectors (v128.or (local.get $vectors)
+          (v128.xor
             (v128.load align=1 (i32.add (local.get $a) (local.get $i)))
-            (v128.load align=1 (i32.add (local.get $b) (local.get $i)))))))
+            (v128.load align=1 (i32.add (local.get $b) (local.get $i))))))
         (local.set $i (i32.add (local.get $i) (i32.const 16)))
         (br $vectors)))
     (block $done
@@ -85,7 +85,7 @@
           (i32.load8_u (i32.add (local.get $b) (local.get $i))))))
         (local.set $i (i32.add (local.get $i) (i32.const 1)))
         (br $bytes)))
-    (i32.eqz (local.get $diff)))
+    (i32.eqz (i32.or (local.get $diff) (v128.any_true (local.get $vectors)))))
 
   ;; w=16. Each byte supplies two digits, followed by three checksum digits.
   (func $sig_wots_digits (param $message i32) (param $n i32)

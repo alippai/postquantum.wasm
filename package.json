@@ -11,6 +11,8 @@
     "pretest": "npm run build -- --test",
     "test": "node --test tests/api.test.mjs tests/signatures.test.mjs tests/kem.test.mjs tests/ml-dsa-87.test.mjs && node tests/cli.mjs",
     "test:codegen": "node scripts/build.mjs --codegen && node --test tests/codegen.test.mjs",
+    "test:cranelift": "node scripts/build.mjs --codegen && node scripts/check-cranelift.mjs",
+    "test:proofs": "node scripts/build.mjs --codegen && node scripts/check-wasm-proofs.mjs",
     "prestart": "npm run build",
     "start": "node scripts/serve.mjs"
   },

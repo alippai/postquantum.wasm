@@ -186,6 +186,47 @@ test("raw FrodoKEM wipes paired Keccak scratch on every completed operation", as
   assert.deepEqual(memory.slice(shared, shared + 32), expected);
 });
 
+test("HQC carry-less multiplication matches independent polynomial arithmetic", async () => {
+  const fixture = await readFile(new URL("../dist/shake256-test.wasm", import.meta.url));
+  const { instance: { exports: raw } } = await WebAssembly.instantiate(fixture);
+  const view = new DataView(raw.memory.buffer);
+  const bytes = new Uint8Array(raw.memory.buffer);
+  const left = raw.io_base.value;
+  const right = left + 16;
+  const output = right + 32;
+  bytes.fill(0xa5, output - 16, output + 48);
+  const check = (a, b, expected) => {
+    view.setBigUint64(left, a, true);
+    view.setBigUint64(left + 8, a >> 64n, true);
+    view.setBigUint64(right, b, true);
+    view.setBigUint64(right + 8, b >> 64n, true);
+    raw.hqc_test_clmul128(output, left, right);
+    let product = 0n;
+    for (let i = 0; i < 4; i++) {
+      product |= view.getBigUint64(output + 8 * i, true) << BigInt(64 * i);
+    }
+    assert.equal(product, expected);
+  };
+  for (let i = 0n; i < 128n; i++) {
+    for (let j = 0n; j < 128n; j++) {
+      check(1n << i, 1n << j, 1n << (i + j));
+    }
+  }
+  const dense = (1n << 128n) - 1n;
+  for (let i = 0; i < 64; i++) {
+    const sample = hash("sha256", [Buffer.from("HQC multiply " + i)]).toString("hex");
+    const a = i === 0 ? dense : BigInt("0x" + sample.slice(0, 32));
+    const b = i === 0 ? dense : BigInt("0x" + sample.slice(32));
+    let expected = 0n;
+    for (let bit = 0n; bit < 128n; bit++) {
+      if ((b >> bit) & 1n) expected ^= a << bit;
+    }
+    check(a, b, expected);
+  }
+  assert.ok(bytes.subarray(output - 16, output).every(value => value === 0xa5));
+  assert.ok(bytes.subarray(output + 32, output + 48).every(value => value === 0xa5));
+});
+
 test("raw HQC clears working memory and preserves its prepared key and outputs", async () => {
   const { instance: { exports: raw } } = await WebAssembly.instantiate(wasm);
   const base = raw.hqc_io_base.value;
@@ -214,4 +255,57 @@ test("raw HQC clears working memory and preserves its prepared key and outputs",
   cleared();
   assert.deepEqual(memory.slice(shared, shared + 32), expected);
   assert.deepEqual(memory.slice(prepared, prepared + savedKey.length), savedKey);
+});
+
+test("raw ML-KEM decapsulation erases scratch and preserves the rest of memory", async () => {
+  const { instance: { exports: raw } } = await WebAssembly.instantiate(wasm);
+  const core = kemInternal(shake, "ML-KEM-1024");
+  const kat = acvp.find(group => group.operation === "keyGen").tests[0];
+  const publicKey = bytes(kat.ek);
+  const secretKey = bytes(kat.dk);
+  const { ciphertext, sharedSecret } = core.encapsulate(publicKey, new Uint8Array(core.encapsulateBytes));
+  const inputs = [[ciphertext, sharedSecret, "valid"]];
+  for (const offset of [0, ciphertext.length >>> 1, ciphertext.length - 1]) {
+    const corrupt = ciphertext.slice();
+    corrupt[offset] ^= 1;
+    inputs.push([corrupt, rejection("ML-KEM-1024", publicKey, secretKey, corrupt), `changed byte ${offset}`]);
+  }
+
+  const base = raw.ml_kem_io_base.value;
+  const ct = base + 16;
+  const sk = ct + ciphertext.length + 16;
+  const out = sk + secretKey.length + 16;
+  const prepared = out + 48;
+  const memory = new Uint8Array(raw.memory.buffer);
+  memory.fill(0xc3, base, prepared + raw.ml_kem_prepared_key_bytes.value + 16);
+  memory.set(secretKey, sk);
+  assert.equal(raw.ml_kem_prepare_decapsulation(sk, prepared), 1);
+  for (const [decapsulate, key, mode] of [
+    [raw.ml_kem_decapsulate, sk, "ordinary"],
+    [raw.ml_kem_decapsulate_prepared, prepared, "prepared"],
+  ]) {
+    for (const [input, expected, label] of inputs) {
+      // Immutable parameter data sits between the two scratch ranges.
+      memory.fill(0xa5, 0, 552);
+      memory.fill(0x5a, 16384, base);
+      memory.set(input, ct);
+      memory.fill(0xff, out, out + 32);
+      const postcondition = memory.slice();
+      postcondition.fill(0, 0, 552);
+      postcondition.fill(0, 16384, base);
+      postcondition.set(expected, out);
+      assert.equal(decapsulate(ct, key, out), 1, `${mode}, ${label}`);
+      const differingByte = memory.findIndex((value, index) => value !== postcondition[index]);
+      assert.equal(differingByte, -1, `${mode}, ${label}: unexpected memory contents`);
+    }
+  }
+
+  memory.set(ciphertext, ct);
+  for (const input of [prepared - 16, prepared, prepared + 16]) {
+    memory.set(secretKey, input);
+    assert.equal(raw.ml_kem_prepare_decapsulation(input, prepared), 1);
+    assert.ok(memory.subarray(16384, base).every(value => value === 0));
+    assert.equal(raw.ml_kem_decapsulate_prepared(ct, prepared, out), 1);
+    assert.deepEqual(memory.slice(out, out + 32), sharedSecret);
+  }
 });

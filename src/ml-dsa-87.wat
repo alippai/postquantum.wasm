@@ -42,27 +42,54 @@
     (call $dsa_reduce (i32.wrap_i64 (call $dsa_fold (call $dsa_fold (call $dsa_fold
       (i64.mul (i64.extend_i32_u (local.get $x)) (i64.extend_i32_u (local.get $y)))))))))
 
-  (func $dsa_fold2 (param $x v128) (result v128)
-    (local $hi v128)
-    (local.set $hi (i64x2.shr_u (local.get $x) (i32.const 23)))
-    (i64x2.add (v128.and (local.get $x) (i64x2.splat (i64.const 8388607)))
-      (i64x2.sub (i64x2.shl (local.get $hi) (i32.const 13)) (local.get $hi))))
-
   (func $dsa_reduce4 (param $v v128) (result v128)
     (i32x4.min_u (local.get $v) (i32x4.sub (local.get $v) (i32x4.splat (i32.const 8380417)))))
 
   (func $dsa_mul4 (param $x v128) (param $y v128) (result v128)
-    (local $lo v128) (local $hi v128)
-    (local.set $lo (call $dsa_fold2 (call $dsa_fold2 (call $dsa_fold2
-      (i64x2.extmul_low_i32x4_u (local.get $x) (local.get $y))))))
-    (local.set $hi (call $dsa_fold2 (call $dsa_fold2 (call $dsa_fold2
-      (i64x2.extmul_high_i32x4_u (local.get $x) (local.get $y))))))
-    (call $dsa_reduce4 (i8x16.shuffle 0 1 2 3 8 9 10 11 16 17 18 19 24 25 26 27
-      (local.get $lo) (local.get $hi))))
+    (local $lo v128) (local $hi v128) (local $upper v128)
+    (local.set $lo (i64x2.extmul_low_i32x4_u (local.get $x) (local.get $y)))
+    (local.set $hi (i64x2.extmul_high_i32x4_u (local.get $x) (local.get $y)))
+    ;; Unroll three folds of each 64-bit product before narrowing.
+    (local.set $lo (i64x2.add (v128.and (local.get $lo) (i64x2.splat (i64.const 8388607)))
+      (i64x2.sub (i64x2.shl (local.tee $upper (i64x2.shr_u (local.get $lo) (i32.const 23))) (i32.const 13))
+        (local.get $upper))))
+    (local.set $hi (i64x2.add (v128.and (local.get $hi) (i64x2.splat (i64.const 8388607)))
+      (i64x2.sub (i64x2.shl (local.tee $upper (i64x2.shr_u (local.get $hi) (i32.const 23))) (i32.const 13))
+        (local.get $upper))))
+    (local.set $lo (i64x2.add (v128.and (local.get $lo) (i64x2.splat (i64.const 8388607)))
+      (i64x2.sub (i64x2.shl (local.tee $upper (i64x2.shr_u (local.get $lo) (i32.const 23))) (i32.const 13))
+        (local.get $upper))))
+    (local.set $hi (i64x2.add (v128.and (local.get $hi) (i64x2.splat (i64.const 8388607)))
+      (i64x2.sub (i64x2.shl (local.tee $upper (i64x2.shr_u (local.get $hi) (i32.const 23))) (i32.const 13))
+        (local.get $upper))))
+    (local.set $lo (i64x2.add (v128.and (local.get $lo) (i64x2.splat (i64.const 8388607)))
+      (i64x2.sub (i64x2.shl (local.tee $upper (i64x2.shr_u (local.get $lo) (i32.const 23))) (i32.const 13))
+        (local.get $upper))))
+    (local.set $hi (i64x2.add (v128.and (local.get $hi) (i64x2.splat (i64.const 8388607)))
+      (i64x2.sub (i64x2.shl (local.tee $upper (i64x2.shr_u (local.get $hi) (i32.const 23))) (i32.const 13))
+        (local.get $upper))))
+    (local.set $lo (i8x16.shuffle 0 1 2 3 8 9 10 11 16 17 18 19 24 25 26 27
+      (local.get $lo) (local.get $hi)))
+    (i32x4.min_u (local.get $lo) (i32x4.sub (local.get $lo) (i32x4.splat (i32.const 8380417)))))
+
+  ;; Twiddles are scaled by R = 2^32. With a < 9q and z < q,
+  ;; the Montgomery residue before its masked subtraction is below 2q.
+  (func $dsa_mont4 (param $a v128) (param $z v128) (result v128)
+    (local $lo v128) (local $hi v128) (local $m v128) (local $q v128)
+    (local.set $q (i32x4.splat (i32.const 8380417)))
+    (local.set $lo (i64x2.extmul_low_i32x4_u (local.get $a) (local.get $z)))
+    (local.set $hi (i64x2.extmul_high_i32x4_u (local.get $a) (local.get $z)))
+    ;; The wrapping multiply produces all four low words directly.
+    (local.set $m (i32x4.mul (i32x4.splat (i32.const 0xfc7fdfff))
+      (i32x4.mul (local.get $a) (local.get $z))))
+    (local.set $lo (i64x2.add (local.get $lo) (i64x2.extmul_low_i32x4_u (local.get $m) (local.get $q))))
+    (local.set $hi (i64x2.add (local.get $hi) (i64x2.extmul_high_i32x4_u (local.get $m) (local.get $q))))
+    (local.set $m (i8x16.shuffle 4 5 6 7 12 13 14 15 20 21 22 23 28 29 30 31 (local.get $lo) (local.get $hi)))
+    (i32x4.min_u (local.get $m) (i32x4.sub (local.get $m) (local.get $q))))
 
   (func $dsa_init
     (local $i i32) (local $x i32) (local $reverse i32) (local $power i32)
-    (local.set $power (i32.const 1))
+    (local.set $power (i32.const 4193792)) ;; R mod q
     (loop $roots
       (local.set $x (i32.or (i32.shl (i32.and (local.get $i) (i32.const 85)) (i32.const 1))
         (i32.and (i32.shr_u (local.get $i) (i32.const 1)) (i32.const 85))))
@@ -80,13 +107,15 @@
     (local $right v128) (local $q v128)
     (local.set $q (i32x4.splat (i32.const 8380417)))
     (if (local.get $inverse)
-      (then (local.set $right (call $dsa_mul4 (local.get $z)
+      (then (local.set $right (call $dsa_mont4 (local.get $z)
         (call $dsa_reduce4 (i32x4.sub (i32x4.add (local.get $y) (local.get $q)) (local.get $x))))))
       (else
-        (local.set $y (call $dsa_mul4 (local.get $z) (local.get $y)))
+        (local.set $y (call $dsa_mont4 (local.get $z) (local.get $y)))
         (local.set $right
-          (call $dsa_reduce4 (i32x4.sub (i32x4.add (local.get $x) (local.get $q)) (local.get $y))))))
-    (call $dsa_reduce4 (i32x4.add (local.get $x) (local.get $y)))
+          (i32x4.sub (i32x4.add (local.get $x) (local.get $q)) (local.get $y)))))
+    (if (result v128) (local.get $inverse)
+      (then (call $dsa_reduce4 (i32x4.add (local.get $x) (local.get $y))))
+      (else (i32x4.add (local.get $x) (local.get $y))))
     (local.get $right))
 
   (func $dsa_butterflies4 (param $left i32) (param $len i32) (param $end i32)
@@ -146,7 +175,7 @@
 
   (func $dsa_ntt (param $p i32) (param $inverse i32)
     (local $len i32) (local $k i32) (local $start i32) (local $end i32)
-    (local $z i32)
+    (local $z i32) (local $v v128) (local $carry v128)
     (local.set $len (select (i32.const 4) (i32.const 512) (local.get $inverse)))
     (local.set $k (select (i32.const 1020) (i32.const 4) (local.get $inverse)))
     (loop $stage
@@ -171,7 +200,20 @@
         (loop $scale
           (v128.store (local.get $p) (call $dsa_mul4 (v128.load (local.get $p)) (i32x4.splat (i32.const 8347681))))
           (local.set $p (i32.add (local.get $p) (i32.const 16)))
-          (br_if $scale (i32.lt_u (local.get $p) (local.get $end)))))))
+          (br_if $scale (i32.lt_u (local.get $p) (local.get $end))))))
+    ;; Each forward stage increases the nonnegative bound by q. At the
+    ;; end of eight stages all lanes are below 9q. Fold once, then reduce.
+    (if (i32.eqz (local.get $inverse))
+      (then
+        (local.set $end (i32.add (local.get $p) (i32.const 1024)))
+        (loop $normalize
+          (local.set $v (v128.load (local.get $p)))
+          (local.set $carry (i32x4.shr_u (local.get $v) (i32.const 23)))
+          (local.set $v (i32x4.add (v128.and (local.get $v) (i32x4.splat (i32.const 8388607)))
+            (i32x4.sub (i32x4.shl (local.get $carry) (i32.const 13)) (local.get $carry))))
+          (v128.store (local.get $p) (call $dsa_reduce4 (local.get $v)))
+          (local.set $p (i32.add (local.get $p) (i32.const 16)))
+          (br_if $normalize (i32.lt_u (local.get $p) (local.get $end)))))))
 
   (func $dsa_product (param $out i32) (param $a i32) (param $b i32) (param $accumulate i32)
     (local $i i32) (local $x v128) (local $dst i32)
@@ -382,39 +424,40 @@
       (br_if $polys (local.get $count))))
 
   ;; Decompose with alpha = 2*gamma2. The rounding formula also wraps q-1.
-  (func $dsa_high (param $x i32) (result i32)
-    (i32.and (i32.shr_u (i32.add (i32.mul (i32.shr_u
-      (i32.add (local.get $x) (i32.const 127)) (i32.const 7)) (i32.const 1025))
-      (i32.const 2097152)) (i32.const 22)) (i32.const 15)))
+  (func $dsa_high4 (param $x v128) (result v128)
+    (local $rounded v128)
+    (local.set $rounded (i32x4.shr_u (i32x4.add (local.get $x) (i32x4.splat (i32.const 127))) (i32.const 7)))
+    (v128.and (i32x4.shr_u (i32x4.add
+      (i32x4.add (local.get $rounded) (i32x4.shl (local.get $rounded) (i32.const 10)))
+      (i32x4.splat (i32.const 2097152))) (i32.const 22)) (i32x4.splat (i32.const 15))))
 
-  (func $dsa_low (param $x i32) (param $high i32) (result i32)
-    (local $r i32)
-    (local.set $r (i32.sub (local.get $x) (i32.mul (local.get $high) (i32.const 523776))))
-    (i32.sub (local.get $r) (i32.and (i32.const 8380417)
-      (i32.sub (i32.const 0) (i32.gt_s (local.get $r) (i32.const 4190208))))))
-
-  (func $dsa_high_at (param $p i32) (param $h i32) (result i32)
-    (local $x i32) (local $high i32)
-    (local.set $x (i32.load (local.get $p)))
-    (local.set $high (call $dsa_high (local.get $x)))
-    (i32.and (i32.add (local.get $high)
-      (i32.mul (local.get $h) (call $select_masked (i32.const 1) (i32.const -1)
-        (i32.gt_s (call $dsa_low (local.get $x) (local.get $high)) (i32.const 0))))) (i32.const 15)))
+  (func $dsa_low4 (param $x v128) (param $high v128) (result v128)
+    (local $r v128)
+    (local.set $r (i32x4.sub (local.get $x) (i32x4.mul (local.get $high) (i32x4.splat (i32.const 523776)))))
+    (i32x4.sub (local.get $r) (v128.and (i32x4.splat (i32.const 8380417))
+      (i32x4.gt_s (local.get $r) (i32x4.splat (i32.const 4190208))))))
 
   (func $dsa_pack_high (param $out i32) (param $p i32) (param $hints i32)
-    (local $i i32) (local $h0 i32) (local $h1 i32)
-    (loop $pairs
+    (local $end i32) (local $x v128) (local $high v128) (local $adjust v128) (local $mask v128)
+    (local.set $end (i32.add (local.get $out) (i32.const 128)))
+    (loop $lanes
+      (local.set $x (v128.load (local.get $p)))
+      (local.set $high (call $dsa_high4 (local.get $x)))
       (if (local.get $hints)
         (then
-          (local.set $h0 (i32.load8_u (local.get $hints)))
-          (local.set $h1 (i32.load8_u offset=1 (local.get $hints)))
-          (local.set $hints (i32.add (local.get $hints) (i32.const 2)))))
-      (i32.store8 (i32.add (local.get $out) (local.get $i))
-        (i32.or (call $dsa_high_at (local.get $p) (local.get $h0))
-          (i32.shl (call $dsa_high_at (i32.add (local.get $p) (i32.const 4)) (local.get $h1)) (i32.const 4))))
-      (local.set $p (i32.add (local.get $p) (i32.const 8)))
-      (local.set $i (i32.add (local.get $i) (i32.const 1)))
-      (br_if $pairs (i32.lt_u (local.get $i) (i32.const 128)))))
+          (local.set $mask (i32x4.neg (i32x4.extend_low_i16x8_u
+            (i16x8.extend_low_i8x16_u (v128.load32_zero (local.get $hints))))))
+          (local.set $adjust (v128.bitselect (i32x4.splat (i32.const 1)) (i32x4.splat (i32.const -1))
+            (i32x4.gt_s (call $dsa_low4 (local.get $x) (local.get $high)) (i32x4.splat (i32.const 0)))))
+          (local.set $high (v128.and (i32x4.add (local.get $high) (v128.and (local.get $mask) (local.get $adjust)))
+            (i32x4.splat (i32.const 15))))
+          (local.set $hints (i32.add (local.get $hints) (i32.const 4)))))
+      (local.set $high (v128.or (local.get $high) (i64x2.shr_u (local.get $high) (i32.const 28))))
+      (i32.store16 align=1 (local.get $out) (i32x4.extract_lane 0
+        (i8x16.shuffle 0 8 0 0 0 0 0 0 0 0 0 0 0 0 0 0 (local.get $high) (local.get $high))))
+      (local.set $p (i32.add (local.get $p) (i32.const 16)))
+      (local.set $out (i32.add (local.get $out) (i32.const 2)))
+      (br_if $lanes (i32.lt_u (local.get $out) (local.get $end)))))
 
   (func $dsa_message_mu (param $tr i32) (param $m i32) (param $len i32) (param $external i32)
     (if (local.get $external)
@@ -508,9 +551,12 @@
       (local.set $p (i32.add (local.get $p) (i32.const 16)))
       (br_if $slots (i32.lt_u (local.get $p) (i32.add (global.get $dsa_hint) (i32.const 80))))))
 
-  (func $dsa_sign_trial (param $sig i32) (param $nonce i32) (result i32)
+  (func $dsa_sign_trial (param $nonce i32) (result i32)
     (local $row i32) (local $offset i32) (local $w i32) (local $i i32) (local $j i32)
-    (local $count i32) (local $bad i32) (local $x i32) (local $high i32) (local $low i32) (local $hint i32)
+    (local $z i32) (local $hints i32)
+    (local $count i32) (local $bad i32)
+    (local $x v128) (local $high v128) (local $low v128) (local $hint v128)
+    (local $bad4 v128) (local $count4 v128)
     (call $dsa_expand_mask (local.get $nonce))
     (loop $matrix
       (local.set $w (i32.add (global.get $dsa_w) (i32.shl (local.get $row) (i32.const 10))))
@@ -521,21 +567,21 @@
         (local.get $w) (i32.const 0))
       (local.set $row (i32.add (local.get $row) (i32.const 1)))
       (br_if $matrix (i32.lt_u (local.get $row) (i32.const 8))))
-    (call $dsa_challenge_hash (local.get $sig))
-    (call $dsa_sample_ball (local.get $sig))
+    (call $dsa_challenge_hash (global.get $dsa_check))
+    (call $dsa_sample_ball (global.get $dsa_check))
     (loop $z
       (local.set $offset (i32.shl (local.get $i) (i32.const 10)))
+      (local.set $z (i32.add (global.get $dsa_y) (local.get $offset)))
       (call $dsa_product (global.get $dsa_poly) (global.get $dsa_c)
         (i32.add (global.get $dsa_s1) (local.get $offset)) (i32.const 0))
       (call $dsa_ntt (global.get $dsa_poly) (i32.const 1))
-      (call $dsa_add_poly (global.get $dsa_poly) (global.get $dsa_poly) (i32.add (global.get $dsa_y) (local.get $offset)))
-      (local.set $bad (i32.or (local.get $bad) (call $dsa_bad_norm (global.get $dsa_poly) (i32.const 524168))))
-      (call $dsa_pack (i32.add (local.get $sig) (i32.add (i32.const 64) (i32.mul (local.get $i) (i32.const 640))))
-        (global.get $dsa_poly) (i32.const 20) (i32.const 524288))
+      ;; This trial no longer needs y. The next trial replaces it in full.
+      (call $dsa_add_poly (local.get $z) (global.get $dsa_poly) (local.get $z))
+      (local.set $bad (i32.or (local.get $bad) (call $dsa_bad_norm (local.get $z) (i32.const 524168))))
       (local.set $i (i32.add (local.get $i) (i32.const 1)))
       (br_if $z (i32.lt_u (local.get $i) (i32.const 7))))
-    (memory.fill (global.get $dsa_hint) (i32.const 0) (i32.const 88))
     (local.set $row (i32.const 0))
+    (local.set $hints (global.get $dsa_hint_bits))
     (loop $rows
       (local.set $offset (i32.shl (local.get $row) (i32.const 10)))
       (local.set $w (i32.add (global.get $dsa_w) (local.get $offset)))
@@ -550,24 +596,54 @@
       (local.set $i (i32.const 0))
       (loop $coefficients
         (local.set $j (i32.shl (local.get $i) (i32.const 2)))
-        (local.set $x (i32.load (i32.add (local.get $w) (local.get $j))))
-        (local.set $high (call $dsa_high (local.get $x)))
-        (local.set $low (call $dsa_low (local.get $x) (local.get $high)))
-        (local.set $bad (i32.or (local.get $bad)
-          (i32.ge_u (i32.add (local.get $low) (i32.const 261767)) (i32.const 523535))))
-        (local.set $hint (i32.ne (local.get $high) (call $dsa_high (call $dsa_reduce
-          (i32.add (local.get $x) (i32.load (i32.add (global.get $dsa_acc) (local.get $j))))))))
+        (local.set $x (v128.load (i32.add (local.get $w) (local.get $j))))
+        (local.set $high (call $dsa_high4 (local.get $x)))
+        (local.set $low (call $dsa_low4 (local.get $x) (local.get $high)))
+        (local.set $bad4 (v128.or (local.get $bad4)
+          (i32x4.ge_u (i32x4.add (local.get $low) (i32x4.splat (i32.const 261767))) (i32x4.splat (i32.const 523535)))))
+        (local.set $hint (i32x4.ne (local.get $high) (call $dsa_high4 (call $dsa_reduce4
+          (i32x4.add (local.get $x) (v128.load (i32.add (global.get $dsa_acc) (local.get $j))))))))
+        (local.set $count4 (i32x4.sub (local.get $count4) (local.get $hint)))
+        (local.set $hint (v128.and (local.get $hint) (i32x4.splat (i32.const 1))))
+        (i32.store (i32.add (local.get $hints) (local.get $i)) (i32x4.extract_lane 0
+          (i8x16.shuffle 0 4 8 12 0 0 0 0 0 0 0 0 0 0 0 0 (local.get $hint) (local.get $hint))))
+        (local.set $i (i32.add (local.get $i) (i32.const 4)))
+        (br_if $coefficients (i32.lt_u (local.get $i) (i32.const 256))))
+      (local.set $hints (i32.add (local.get $hints) (i32.const 256)))
+      (local.set $row (i32.add (local.get $row) (i32.const 1)))
+      (br_if $rows (i32.lt_u (local.get $row) (i32.const 8))))
+    (local.set $count (i32.add (i32.add (i32x4.extract_lane 0 (local.get $count4)) (i32x4.extract_lane 1 (local.get $count4)))
+      (i32.add (i32x4.extract_lane 2 (local.get $count4)) (i32x4.extract_lane 3 (local.get $count4)))))
+    (i32.eqz (i32.or (i32.or (local.get $bad) (v128.any_true (local.get $bad4)))
+      (i32.gt_u (local.get $count) (i32.const 75)))))
+
+  ;; Encode the accepted trial once, using fixed addresses for sparse hints.
+  (func $dsa_encode_signature (param $sig i32)
+    (local $row i32) (local $i i32) (local $z i32) (local $out i32)
+    (local $count i32) (local $hint i32) (local $hints i32)
+    (memory.copy (local.get $sig) (global.get $dsa_check) (i32.const 64))
+    (local.set $z (global.get $dsa_y))
+    (local.set $out (i32.add (local.get $sig) (i32.const 64)))
+    (loop $polys
+      (call $dsa_pack (local.get $out) (local.get $z) (i32.const 20) (i32.const 524288))
+      (local.set $out (i32.add (local.get $out) (i32.const 640)))
+      (local.set $z (i32.add (local.get $z) (i32.const 1024)))
+      (br_if $polys (i32.lt_u (local.get $out) (i32.add (local.get $sig) (i32.const 4544)))))
+    (memory.fill (global.get $dsa_hint) (i32.const 0) (i32.const 80))
+    (local.set $hints (global.get $dsa_hint_bits))
+    (loop $rows
+      (local.set $i (i32.const 0))
+      (loop $coefficients
+        (local.set $hint (i32.load8_u (i32.add (local.get $hints) (local.get $i))))
         (call $dsa_put_hint (local.get $count) (local.get $i) (local.get $hint))
         (local.set $count (i32.add (local.get $count) (local.get $hint)))
         (local.set $i (i32.add (local.get $i) (i32.const 1)))
         (br_if $coefficients (i32.lt_u (local.get $i) (i32.const 256))))
-      (i32.store8 offset=80 (i32.add (global.get $dsa_hint) (local.get $row)) (local.get $count))
+      (i32.store8 offset=75 (i32.add (local.get $out) (local.get $row)) (local.get $count))
+      (local.set $hints (i32.add (local.get $hints) (i32.const 256)))
       (local.set $row (i32.add (local.get $row) (i32.const 1)))
       (br_if $rows (i32.lt_u (local.get $row) (i32.const 8))))
-    (memory.copy (i32.add (local.get $sig) (i32.const 4544)) (global.get $dsa_hint) (i32.const 75))
-    (memory.copy (i32.add (local.get $sig) (i32.const 4619))
-      (i32.add (global.get $dsa_hint) (i32.const 80)) (i32.const 8))
-    (i32.eqz (i32.or (local.get $bad) (i32.gt_u (local.get $count) (i32.const 75)))))
+    (memory.copy (local.get $out) (global.get $dsa_hint) (i32.const 75)))
 
   (func (export "ml_dsa_sign") (param $m i32) (param $len i32) (param $sk i32)
     (param $rnd i32) (param $sig i32) (param $external i32) (result i32)
@@ -592,10 +668,11 @@
     ;; FIPS 204's July 2026 errata raise the Appendix C minimum to 821 trials.
     (block $finished
       (loop $trials
-        (br_if $finished (local.tee $status (call $dsa_sign_trial (local.get $sig) (local.get $nonce))))
+        (br_if $finished (local.tee $status (call $dsa_sign_trial (local.get $nonce))))
         (local.set $nonce (i32.add (local.get $nonce) (i32.const 7)))
         (br_if $trials (i32.lt_u (local.get $nonce) (i32.const 5747))))
       (memory.fill (local.get $sig) (i32.const 0) (i32.const 4627)))
+    (if (local.get $status) (then (call $dsa_encode_signature (local.get $sig))))
     (call $clear_polynomial_workspace (global.get $dsa_io_base))
     (local.get $status))
 

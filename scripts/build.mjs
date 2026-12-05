@@ -18,6 +18,7 @@ async function build(name, extraFields = "", writeDebugNames = false) {
   const module = compiler.parseWat("shake256.wat", source + "\n" + extraFields + "\n)", {
     bulk_memory: true,
     simd: true,
+    relaxed_simd: false,
     threads: false,
   });
   try {
@@ -37,6 +38,8 @@ if (process.argv.includes("--codegen")) {
   await build("shake256-codegen.wasm", "", true);
 }
 if (process.argv.includes("--test")) {
-  const testFields = await readFile(new URL("../tests/xmss-kat.wat", import.meta.url), "utf8");
-  await build("shake256-test.wasm", testFields);
+  const testFields = await Promise.all(["xmss-kat.wat", "kem-kat.wat"].map(file =>
+    readFile(new URL("../tests/" + file, import.meta.url), "utf8")
+  ));
+  await build("shake256-test.wasm", testFields.join("\n"));
 }

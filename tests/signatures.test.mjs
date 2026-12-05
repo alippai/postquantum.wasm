@@ -238,7 +238,7 @@ test("XMSS signer advances each leaf index and rejects signing after exhaustion"
   assert.equal(signer.remainingSignatures, 0);
 });
 
-test("destroying a raw XMSS signer clears its seeds and disables signing", async () => {
+test("raw XMSS burns a leaf on a trap and erases state on destruction or exhaustion", async () => {
   const { instance: { exports: raw } } = await WebAssembly.instantiate(wasm);
   const n = 24;
   const base = raw.signature_io_base.value + (2 * 1024 - 1) * n;
@@ -251,4 +251,20 @@ test("destroying a raw XMSS signer clears its seeds and disables signing", async
   assert.equal(raw.xmss_remaining(), 0);
   assert.ok(memory.subarray(8192, 8352).every(value => value === 0));
   assert.equal(raw.xmss_sign(base, 0, base, base), 1);
+
+  raw.xmss_keygen(3, base, base + 3 * n);
+  const signature = base + 6 * n;
+  const work = signature + 2048;
+  assert.throws(() => raw.xmss_sign(base, 1, memory.length - 1, work), WebAssembly.RuntimeError);
+  assert.equal(raw.xmss_remaining(), 1023);
+
+  // Fast-forward the test instance to the last leaf. Use the release signer
+  // so the test exercises its actual exhaustion and cleanup path.
+  new DataView(memory.buffer).setUint32(8192, 1023, true);
+  assert.equal(raw.xmss_remaining(), 1);
+  assert.equal(raw.xmss_sign(base, 1, signature, work), 0);
+  assert.deepEqual(memory.slice(signature, signature + 4), Uint8Array.of(0, 0, 3, 255));
+  assert.equal(raw.xmss_remaining(), 0);
+  assert.ok(memory.subarray(8192, 8352).every(value => value === 0));
+  assert.equal(raw.xmss_sign(base, 1, signature, work), 1);
 });

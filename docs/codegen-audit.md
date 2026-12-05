@@ -1,14 +1,35 @@
 # Cryptographic code generation checks
 
-`npm run test:codegen` runs on the Ubuntu x86-64 Node.js 22, 24, and 26 jobs. It disassembles the release Wasm in V8's Liftoff and optimizing tiers. The build produces a second copy with function names and the test checks that its standard sections match the release binary. The native check requires a complete instruction listing for every function. [V8 compilation pipeline](https://v8.dev/docs/wasm-compilation-pipeline)
+`npm run test:codegen` checks V8's Liftoff and optimizing tiers on x86-64 and Arm64 and requires a complete listing for every release function. The named Wasm used for inspection must match every standard section of the release binary. Ubuntu CI covers Node.js 22, 24, and 26 on x86-64 and Node.js 26 on Arm64. [V8 compilation pipeline](https://v8.dev/docs/wasm-compilation-pipeline)
 
 ## Checks
 
-- Both tiers reject hardware division, floating-point division and square root, gathers and scatters, and string instructions that stop on a comparison. The release module also rejects Wasm integer division and remainder, memory growth, indirect calls, and host imports.
-- The Wasm dataflow check traces secret parameters and loaded values through selected arithmetic, buffer selection, comparison, and permutation kernels. It rejects secret-dependent branches, memory addresses, and arguments to callees that require public values. Lengths, rates, and loop counters can drive control flow.
-- Nine straight-line reduction and selection kernels receive an additional branch check on their standalone native bodies. V8 stack and interrupt checks are allowed. The register-only arithmetic helpers allow fixed stack, constant-pool, and isolate metadata addresses. Compiled fixtures verify that the check detects hardware division and conditional branches.
+- Both architectures reject integer divides and floating-point division and square root. The x86-64 scan also rejects gathers, scatters, and repeated string compares and scans. The release Wasm rejects integer division and remainder, memory growth, indirect calls, relaxed SIMD, and host imports.
+- Wasm dataflow checks reject secret-dependent branches, `select` conditions, memory addresses, and arguments to callees that require public values. The checker tracks bitwise and SIMD masks through the audited kernels.
+- On x86-64, selected straight-line reduction and selection kernels receive an additional branch check on their standalone native bodies. V8 stack and interrupt guards are allowed. Compiled fixtures verify divide detection on both architectures and the unexpected-branch check on x86-64.
+- On Node.js 24 and 26, fixed workloads warm ML-KEM and ML-DSA and require the V8 trace to show feedback-guided inlining. The native opcode scan covers the warmed bodies. Call and stack-relative instruction counts are diagnostics. Native secret-flow properties in inlined regions require analysis beyond those counts.
 
-The branch and address policies cover the kernels listed in the test. Algorithm-level rejection loops, other native engines, and hardware timing effects are outside this regression check. [Timing side-channel guidance](https://www.intel.com/content/www/us/en/developer/articles/technical/software-security-guidance/secure-coding/mitigate-timing-side-channel-crypto-implementation.html)
+With Wasmtime 48.0.11 installed, `npm run test:cranelift` cross-compiles and disassembles every release function at optimization levels 0 and 2 for x86-64 and Arm64. A compiled division fixture confirms detection on each target. The Wasm dataflow and V8 branch checks cover the selected kernels described above. Algorithm-level rejection loops and hardware timing effects require separate analysis. [Wasmtime CLI](https://docs.wasmtime.dev/cli-options.html) · [Timing side-channel guidance](https://www.intel.com/content/www/us/en/developer/articles/technical/software-security-guidance/secure-coding/mitigate-timing-side-channel-crypto-implementation.html)
+
+## Release Wasm proofs
+
+With Lean 4 installed through Elan, run `npm run test:proofs`. The toolchain is pinned in [lean-toolchain](../lean-toolchain). The extractor checks the selected instruction shapes and reads constants and fixed wipe calls from the release binary via WABT. It fails on instructions outside the modeled subset.
+
+- ML-KEM division and scalar and SIMD reduction return `floor(x / 3329)` and `x mod 3329` for each unsigned input lane `x < 2²⁸`. The extractor checks both SIMD halves and their packing order.
+- For canonical ML-KEM coefficients and roots, the rounded Q15 multiply stays below saturation and its signed correction produces the exact residue. The extractor checks the rounded root-table formula and the inverse NTT scaling pair.
+- ML-DSA uses unsigned Montgomery twiddles. Lean checks the divisibility, congruence, and bounds of the widened product. The checked forward butterfly grows by at most one modulus per stage, and the final fold and subtraction reduce the resulting range to canonical coefficients.
+- The KEM mask selects the expected byte from either candidate at every lane for a validity bit of zero or one. The extracted stores must read both 32-byte candidates.
+- The scalar and paired Keccak wipes and the `xmss_destroy` export zero exactly the specified intervals from any initial linear-memory contents. Lean checks each fill is in bounds at the module's minimum memory size.
+
+The proof scope is the modeled Wasm operations and their stated inputs. Native registers and spills, call-site range analysis, and cleanup on traps require separate verification. Runtime tests also check decapsulation scratch and surrounding bytes for valid and corrupted ciphertexts, and exercise XMSS leaf reservation on a trap and state erasure at exhaustion. [Proofs](../proofs/Release.lean) · [ML-KEM memory tests](../tests/kem.test.mjs) · [XMSS lifecycle tests](../tests/signatures.test.mjs)
+
+## Native register and stack observations
+
+On Windows x86-64, Node.js 26.14.0's optimizing tier removed exit assignments that cleared locals in the ML-KEM quotient and Q15 kernels and the ML-DSA pointwise multiply. Liftoff kept extra SIMD zeroing instructions in two probes. Arm64 Cranelift at optimization level 2 removed the assignments in all three. Forcing an observable store preserved the store without clearing the register that held the secret scalar input. Release wipes cover Wasm linear memory. Register contents and native stack copies are controlled by the engine.
+
+The ML-DSA Montgomery helper computes the low product words directly with wrapping SIMD multiplication. Its standalone optimized V8 body had no calls, branches, or stack accesses on x86-64. The Cranelift x86-64 body saved only the public modulus vector across its shuffle call. On Arm64 it saved and restored only the frame pointer and return address.
+
+A faster HQC carryless-multiply prototype passed known-answer and independent polynomial tests. Cranelift spilled secret input vectors to its native stack on both x86-64 and Arm64. The release retains the original leaf and the polynomial regression test.
 
 ## Reference observations
 

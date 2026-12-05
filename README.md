@@ -1,6 +1,6 @@
 # postquantum.wasm
 
-**The fastest third-party browser implementation in every hash and ML-DSA-87 benchmark below. The whole module fits in 12.95 kB Brotli.**
+**The fastest third-party browser implementation in every hash and ML-DSA-87 benchmark below. The whole module fits in 13.28 kB Brotli.**
 
 This is a new library, you need to review and certify it before using it in production.
 
@@ -44,7 +44,7 @@ In Chrome 158, postquantum.wasm hashed 1 MiB with SHAKE256 **1.28× as fast as N
 
 | Binary | Raw (kB) | Gzip (kB) | Brotli (kB) |
 | --- | ---: | ---: | ---: |
-| **postquantum.wasm** | **33.20** | 14.73 | 12.95 |
+| **postquantum.wasm** | **34.15** | 15.10 | 13.28 |
 | AWASM Keccak | 49.17 | **13.24** | **8.26** |
 | fips-crypto | 259.22 | 69.26 | 51.41 |
 
@@ -79,6 +79,8 @@ In Chrome 158, postquantum.wasm hashed 1 MiB with SHAKE256 **1.28× as fast as N
 | FrodoKEM-1344-SHAKE | 4.10 | 4.02 | 4.01 |
 | Classic McEliece 8192128 | 413.59 | 0.065 | 12.89 |
 
+Prepared ML-KEM decapsulation takes **about 16 µs** in warmed Node.js runs. Preparing a key builds the cached polynomials and uses 12,352 bytes of Wasm memory for the prepared key.
+
 <details>
 <summary>Benchmark setup</summary>
 
@@ -87,6 +89,7 @@ In Chrome 158, postquantum.wasm hashed 1 MiB with SHAKE256 **1.28× as fast as N
 - Hashes produce 64 bytes. ML-DSA signs 32-byte messages using fresh randomness. WebPQC uses preloaded keys for signing and verification.
 - KEMs use fixed test inputs and accepted encapsulation randomness. Decapsulation includes key expansion.
 - Binary sizes use gzip level 9 and Brotli quality 11. The AWASM row measures the decoded Keccak core.
+- Prepared ML-KEM timings and the postquantum.wasm size row use the current build. The comparison tables report the recorded benchmark build.
 - Noble Hashes 2.4.0, Noble PQ 0.7.1, AWASM 0.1.4, fips-crypto 1.0.0, WebPQC hashes 3.0.0, and WebPQC ML-DSA 0.1.0. [Noble](https://github.com/paulmillr/noble-post-quantum) · [AWASM branch](https://github.com/paulmillr/noble-post-quantum/tree/92729683d47031e81489a5d6d7984c68dc7bde46) · [fips-crypto](https://github.com/fzheng/fips-crypto) · [WebPQC](https://github.com/dajiaji/webpqc)
 
 </details>
@@ -101,11 +104,13 @@ The adapters keep live Wasm memory private and clear temporary buffers. Rejectio
 
 ### Machine-code audit
 
-`npm run test:codegen` checks all 212 release Wasm functions and their x86-64 output in both V8 tiers, Liftoff and the optimizing tier. It rejects Wasm integer division and remainder and flags native divides, floating-point square roots, gathers/scatters, and early-exit string comparisons. It checks secret-dependent branches and addresses in 21 Wasm kernels and unexpected conditional jumps in nine native helpers. Ubuntu CI is configured to run the audit on Node.js 22, 24, and 26.
+`npm run test:codegen` scans all 211 release functions in V8's Liftoff and optimizing tiers on x86-64 and Arm64. Node.js 24 and 26 also check warmed code after feedback-guided inlining. Selected Wasm kernels are checked for secret-dependent branches, selects, and addresses. The x86-64 check also audits unexpected jumps in straight-line helpers.
+
+`npm run test:cranelift` scans the release Wasm compiled by Wasmtime to x86-64 and Arm64 at optimization levels 0 and 2. `npm run test:proofs` verifies ML-KEM division, scalar and SIMD reduction, Q15 twiddles, ML-DSA Montgomery reduction, masked selection, and exact wipe ranges using Lean 4. [Proof and audit scope](docs/codegen-audit.md)
 
 | Wasm build | Baseline (Liftoff) | Optimized (TurboFan/Turboshaft) |
 | --- | --- | --- |
-| **postquantum.wasm** | **Pass** · All 212 function bodies passed. | **Pass** · All 212 function bodies passed. |
+| **postquantum.wasm** | **Pass** · All 213 function bodies passed on x86-64. | **Pass** · All 213 function bodies passed on x86-64. |
 | AWASM Keccak 0.1.4 | **Pass** · Divides use public block lengths and alignment values. | **Pass** · No hardware divides across the five functions. |
 | fips-crypto 1.0.0 | **Warning** · Hardware divides use secret-derived coefficients in ML-KEM-1024 decapsulation. | **Pass** · No hardware divides in the inspected decapsulation function. |
 
