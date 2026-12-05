@@ -2,6 +2,8 @@
 
 **The fastest third-party browser implementation in every hash and ML-DSA-87 benchmark below. The whole module fits in 12.89 kB Brotli.**
 
+This is a new library, you need to review and certify it before using it in production.
+
 postquantum.wasm puts hashes, signatures, and key encapsulation into one hand-written SIMD WebAssembly module. The cryptographic core uses unrolled Keccak and preallocated scratch space. It runs on one thread with zero host imports. JavaScript supplies randomness and handles byte buffers.
 
 | Purpose | Algorithms |
