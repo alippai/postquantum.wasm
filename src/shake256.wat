@@ -3,7 +3,7 @@
   (global (export "io_base") i32 (i32.const 1024))
 
   ;; Scalar rounds alternate [0, 200) and [200, 400). Paired rounds use
-  ;; [0, 400) and separate scratch at $keccak_pair_alt. Both use x + 5*y lane
+  ;; [0, 400) and [7680, 8080). Both use x + 5*y lane
   ;; order. The final scalar block uses [416, 552).
   (global $a i32 (i32.const 0))
   (global $block i32 (i32.const 416))
@@ -11,8 +11,8 @@
   (global $rate_bytes i32 (i32.const 136))
   (global $rate_bits i32 (i32.const 1088))
 
-  ;; FIPS 202 iota constants, stored as 24 little-endian u64 values.
-  (global $round_constants i32 (i32.const 768))
+  ;; FIPS 202 iota constants at [768, 960), stored as 24 little-endian u64 values.
+  ;; Both Keccak kernels encode the table address in their round load offsets.
   (data (i32.const 768)
     "\01\00\00\00\00\00\00\00\82\80\00\00\00\00\00\00\8a\80\00\00\00\00\00\80\00\80\00\80\00\00\00\80"
     "\8b\80\00\00\00\00\00\00\01\00\00\80\00\00\00\00\81\80\00\80\00\00\00\80\09\80\00\00\00\00\00\80"

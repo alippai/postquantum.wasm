@@ -1,6 +1,8 @@
 # postquantum.wasm
 
-Browser cryptography in **12.69 kB Brotli**. A single, hand-written SIMD Wasm module runs on one thread with zero host imports. JavaScript supplies randomness and handles byte buffers.
+**The fastest third-party browser implementation in every hash and ML-DSA-87 benchmark below. The whole module fits in 12.89 kB Brotli.**
+
+postquantum.wasm puts hashes, signatures, and key encapsulation into one hand-written SIMD WebAssembly module. The cryptographic core uses unrolled Keccak and preallocated scratch space. It runs on one thread with zero host imports. JavaScript supplies randomness and handles byte buffers.
 
 | Purpose | Algorithms |
 | --- | --- |
@@ -34,46 +36,46 @@ const valid = dsa.verify(message, signature, publicKey);
 
 ## Benchmarks
 
-In this Chrome 158 sample, postquantum.wasm led the third-party libraries tested on both hashes and all three ML-DSA-87 operations.
+In Chrome 158, postquantum.wasm hashed 1 MiB with SHAKE256 **1.65× as fast as Noble + AWASM** and generated ML-DSA-87 keys **2.13× as fast as fips-crypto**. Bold table values mark the best third-party result in each comparison.
 
 ### Wasm size
 
 | Binary | Raw (kB) | Gzip (kB) | Brotli (kB) |
 | --- | ---: | ---: | ---: |
-| **postquantum.wasm** | 32.91 | 14.54 | 12.69 |
-| AWASM Keccak | 49.17 | 13.24 | 8.26 |
+| **postquantum.wasm** | **33.00** | 14.64 | 12.89 |
+| AWASM Keccak | 49.17 | **13.24** | **8.26** |
 | fips-crypto | 259.22 | 69.26 | 51.41 |
 
 ### Hash latency
 
 | Implementation | SHA3-512<br>32 B (µs) | SHA3-512<br>1 MiB (ms) | SHAKE256<br>32 B (µs) | SHAKE256<br>1 MiB (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| **postquantum.wasm** | 0.87 | 7.36 | 1.02 | 3.95 |
-| Noble (JS) | 7.27 | 85.75 | 7.49 | 46.05 |
-| Noble + AWASM | 1.00 | 9.11 | 1.06 | 4.79 |
-| WebPQC (JS) | 8.37 | 74.96 | 8.11 | 40.31 |
-| OpenSSL (native) | 2.85 | 7.02 | 3.17 | 3.68 |
+| **postquantum.wasm** | **0.81** | **7.41** | **0.81** | **3.67** |
+| Noble (JS) | 7.33 | 114.40 | 10.47 | 63.86 |
+| Noble + AWASM | 1.59 | 11.31 | 1.39 | 6.04 |
+| WebPQC (JS) | 17.10 | 158.91 | 14.55 | 89.88 |
+| OpenSSL (native) | 4.31 | 7.42 | 3.73 | 4.90 |
 
 ### ML-DSA-87 latency (ms)
 
 | Implementation | Key generation | Sign | Verify |
 | --- | ---: | ---: | ---: |
-| **postquantum.wasm** | 0.361 | 1.478 | 0.380 |
-| Noble (JS) | 3.571 | 11.885 | 3.764 |
-| Noble + AWASM | 2.309 | 14.639 | 3.166 |
-| fips-crypto | 0.627 | 1.580 | 0.526 |
-| WebPQC (JS) | 1.476 | 3.170 | 0.544 |
-| Chrome WebCrypto | 0.228 | 0.484 | 0.166 |
-| OpenSSL (native) | 0.466 | 1.830 | 0.488 |
+| **postquantum.wasm** | **0.353** | **1.453** | **0.365** |
+| Noble (JS) | 4.846 | 14.420 | 4.876 |
+| Noble + AWASM | 2.911 | 17.682 | 3.776 |
+| fips-crypto | 0.751 | 1.745 | 0.544 |
+| WebPQC (JS) | 1.916 | 4.429 | 0.715 |
+| Chrome WebCrypto | 0.225 | 0.527 | 0.171 |
+| OpenSSL (native) | 0.570 | 2.682 | 0.571 |
 
 ### KEM latency in Node.js (ms)
 
 | Algorithm | Key generation | Encapsulate | Decapsulate |
 | --- | ---: | ---: | ---: |
-| ML-KEM-1024 | 0.070 | 0.070 | 0.090 |
-| HQC-5 | 3.60 | 7.01 | 13.93 |
-| FrodoKEM-1344-SHAKE | 11.88 | 11.30 | 10.91 |
-| Classic McEliece 8192128 | 1,105.30 | 0.175 | 33.97 |
+| ML-KEM-1024 | 0.064 | 0.069 | 0.087 |
+| HQC-5 | 3.34 | 7.10 | 14.37 |
+| FrodoKEM-1344-SHAKE | 11.81 | 11.22 | 11.29 |
+| Classic McEliece 8192128 | 1,112.65 | 0.175 | 33.75 |
 
 <details>
 <summary>Benchmark setup</summary>
