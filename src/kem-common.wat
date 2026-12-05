@@ -1,26 +1,11 @@
   ;; Byte-oriented Keccak sponge shared by the KEMs. The rates are multiples of
   ;; eight. The XOF keeps its current output block in the Keccak state.
   (func $kem_absorb (param $rate i32) (param $suffix i32) (param $in i32) (param $len i32)
-    (local $i i32)
-    (memory.fill (global.get $a) (i32.const 0) (global.get $workspace_bytes))
-    (block $last
-      (loop $blocks
-        (br_if $last (i32.lt_u (local.get $len) (local.get $rate)))
-        (local.set $i (i32.const 0))
-        (block $tail
-          (loop $lanes
-            (br_if $tail (i32.gt_u (i32.add (local.get $i) (i32.const 16)) (local.get $rate)))
-            (v128.store (local.get $i)
-              (v128.xor (v128.load (local.get $i)) (v128.load (i32.add (local.get $in) (local.get $i)))))
-            (local.set $i (i32.add (local.get $i) (i32.const 16)))
-            (br $lanes)))
-        (if (i32.lt_u (local.get $i) (local.get $rate))
-          (then (i64.store (local.get $i)
-            (i64.xor (i64.load (local.get $i)) (i64.load (i32.add (local.get $in) (local.get $i)))))))
-        (call $keccak_p1600_24)
-        (local.set $in (i32.add (local.get $in) (local.get $rate)))
-        (local.set $len (i32.sub (local.get $len) (local.get $rate)))
-        (br $blocks)))
+    (local $i i32) (local $full_bytes i32)
+    (call $sponge_clear_workspace)
+    (local.set $full_bytes (call $keccak_absorb_blocks (local.get $in) (local.get $len) (local.get $rate)))
+    (local.set $in (i32.add (local.get $in) (local.get $full_bytes)))
+    (local.set $len (i32.sub (local.get $len) (local.get $full_bytes)))
     (local.set $i (i32.const 0))
     (block $pad
       (loop $bytes

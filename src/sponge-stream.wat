@@ -18,6 +18,14 @@
     (block $done
       (loop $blocks
         (br_if $done (i32.eqz (local.get $size)))
+        (if (i32.and (i32.eqz (local.get $offset)) (i32.and (i32.ge_u (local.get $size) (local.get $rate))
+          (i32.or (i32.eq (local.get $rate) (i32.const 72))
+            (i32.or (i32.eq (local.get $rate) (i32.const 136)) (i32.eq (local.get $rate) (i32.const 168))))))
+          (then
+            (local.set $take (call $keccak_absorb_blocks (local.get $in) (local.get $size) (local.get $rate)))
+            (local.set $in (i32.add (local.get $in) (local.get $take)))
+            (local.set $size (i32.sub (local.get $size) (local.get $take)))
+            (br $blocks)))
         (local.set $left (i32.sub (local.get $rate) (local.get $offset)))
         (local.set $take (select (local.get $size) (local.get $left)
           (i32.lt_u (local.get $size) (local.get $left))))

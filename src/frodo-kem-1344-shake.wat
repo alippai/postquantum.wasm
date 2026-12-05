@@ -105,6 +105,7 @@
     (memory.copy (i32.add (local.get $sk) (i32.const 32)) (local.get $pk) (i32.const 21520))
     (memory.copy (i32.add (local.get $sk) (i32.const 21552)) (global.get $frodo_noise) (i32.const 21504))
     (call $sig_hash (local.get $pk) (i32.const 21520) (i32.add (local.get $sk) (i32.const 43056)) (i32.const 32))
+    (call $keccak_clear_pair_scratch)
     (call $clear_polynomial_workspace (global.get $frodo_io_base))
     (i32.const 1))
 
@@ -207,6 +208,7 @@
     (memory.copy (i32.add (global.get $frodo_final) (i32.const 21696))
       (i32.add (global.get $frodo_g) (i32.const 64)) (i32.const 32))
     (call $sig_hash (global.get $frodo_final) (i32.const 21728) (local.get $key) (i32.const 32))
+    (call $keccak_clear_pair_scratch)
     (call $clear_polynomial_workspace (global.get $frodo_io_base))
     (i32.const 1))
 
@@ -221,5 +223,6 @@
       (i32.add (global.get $frodo_g) (i32.const 64)) (local.get $sk)
       (call $sig_equal (local.get $ct) (global.get $frodo_trial) (i32.const 21696)))
     (call $sig_hash (global.get $frodo_final) (i32.const 21728) (local.get $key) (i32.const 32))
+    (call $keccak_clear_pair_scratch)
     (call $clear_polynomial_workspace (global.get $frodo_io_base))
     (i32.const 1))

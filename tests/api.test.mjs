@@ -149,6 +149,36 @@ test("streaming SHAKE supports independent sessions and splits across rate bound
   assert.equal(grow.mock.callCount(), 1);
 });
 
+test("streams absorb consecutive full blocks after completing a partial block", async () => {
+  const api = await instantiateShake256(wasm);
+  const cases = [
+    ["sha3-512", 72, options => api.createSha3_512Stream(options)],
+    ["shake256", 136, options => api.createShake256Stream(options)],
+    ["shake128", 168, options => api.createShake128Stream(options)],
+  ];
+  for (const [algorithm, rate, createStream] of cases) {
+    const isXof = algorithm !== "sha3-512";
+    const outputLength = isXof ? 2 * rate + 9 : 64;
+    for (const length of [3 * rate - 1, 3 * rate, 3 * rate + 1]) {
+      const message = Uint8Array.from({ length }, (_, index) => index * 37 + (index >> 8));
+      const stream = createStream({ chunkBytes: 4 * rate });
+      stream.update(message.subarray(0, rate - 3));
+      stream.update(message.subarray(rate - 3));
+      const options = isXof ? { outputLength } : undefined;
+      const expected = new Uint8Array(createHash(algorithm, options).update(message).digest());
+      if (isXof) {
+        try {
+          assert.deepEqual(stream.read(outputLength), expected);
+        } finally {
+          stream.destroy();
+        }
+      } else {
+        assert.deepEqual(stream.digest(), expected);
+      }
+    }
+  }
+});
+
 test("streaming SHA3-512 digests once even with a one-byte staging buffer", async () => {
   const api = await instantiateShake256(wasm);
   for (const length of [0, 71, 72, 73, 144, 150]) {

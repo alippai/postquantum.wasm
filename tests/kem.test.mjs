@@ -161,6 +161,31 @@ test("Prepared ML-KEM and HQC decapsulators own their keys and preserve implicit
   }
 });
 
+test("raw FrodoKEM wipes paired Keccak scratch on every completed operation", async () => {
+  const { instance: { exports: raw } } = await WebAssembly.instantiate(wasm);
+  const seed = raw.frodo_io_base.value;
+  const pk = seed + 112;
+  const sk = pk + 21520;
+  const ct = sk + 43088;
+  const shared = ct + 21696;
+  raw.memory.grow(3);
+  const memory = new Uint8Array(raw.memory.buffer);
+  const pairedScratch = memory.subarray(7680, 8080);
+  const run = operation => {
+    pairedScratch.fill(0xa5);
+    assert.equal(operation(), 1);
+    assert.ok(pairedScratch.every(value => value === 0));
+  };
+  memory.fill(0x2b, seed, pk);
+  run(() => raw.frodo_keygen(seed, pk, sk));
+  run(() => raw.frodo_encapsulate(seed, pk, ct, shared));
+  const expected = memory.slice(shared, shared + 32);
+  assert.ok(expected.some(value => value !== 0));
+  memory.fill(0, shared, shared + 32);
+  run(() => raw.frodo_decapsulate(ct, sk, shared));
+  assert.deepEqual(memory.slice(shared, shared + 32), expected);
+});
+
 test("raw HQC clears working memory and preserves its prepared key and outputs", async () => {
   const { instance: { exports: raw } } = await WebAssembly.instantiate(wasm);
   const base = raw.hqc_io_base.value;

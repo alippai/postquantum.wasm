@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import wabt from "wabt";
 
 const files = [
-  "shake256", "shake-pair", "signature-common", "slh-dsa-shake", "xmss-shake256",
+  "shake256", "keccak-p1600", "shake-pair", "signature-common", "slh-dsa-shake", "xmss-shake256",
   "kem-common", "sponge-stream", "ml-kem-1024", "frodo-kem-1344-shake", "hqc-5",
   "classic-mceliece-8192128", "ml-dsa-87",
 ];
