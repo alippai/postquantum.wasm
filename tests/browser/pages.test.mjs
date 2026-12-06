@@ -36,9 +36,9 @@ test(`${name} shows benchmark results under a GitHub Pages project path`, {
     const finished = page.locator('#status:is([data-state="passed"], [data-state="failed"], [data-state="error"])');
     await finished.waitFor({ timeout: 90_000 });
     assert.equal(await finished.getAttribute("data-state"), "passed", await page.locator("#results").textContent());
-    assert.equal(await page.locator("#checks").textContent(), "10 / 10");
-    assert.equal(await page.locator(".card").count(), 10);
-    assert.equal(await page.locator(".timings dd").count(), 27);
+    assert.equal(await page.locator("#checks").textContent(), "11 / 11");
+    assert.equal(await page.locator(".card").count(), 11);
+    assert.equal(await page.locator(".timings dd").count(), 30);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 
     await page.getByRole("link", { name: /NIST hash checks/ }).click();

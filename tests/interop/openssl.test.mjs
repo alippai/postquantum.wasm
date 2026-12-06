@@ -26,12 +26,14 @@ test("ML-DSA-87 verifies fresh signatures from either implementation", () => {
   assert.ok(verify(null, message, nativePublicKey("ML-DSA-87", local.publicKey), dsa.sign(message, local.secretKey)));
 });
 
-test("ML-KEM-1024 shares the same secret with OpenSSL in either direction", () => {
-  const kem = createKem(wasm, "ML-KEM-1024");
-  const native = generateKeyPairSync("ml-kem-1024");
-  const local = kem.keyGen();
-  const toNative = kem.encapsulate(rawPublicKey(native.publicKey));
-  assert.deepEqual(decapsulate(native.privateKey, toNative.ciphertext), Buffer.from(toNative.sharedSecret));
-  const toLocal = encapsulate(nativePublicKey("ML-KEM-1024", local.publicKey));
-  assert.deepEqual(Buffer.from(kem.decapsulate(toLocal.ciphertext, local.secretKey)), toLocal.sharedKey);
-});
+for (const algorithm of ["ML-KEM-768", "ML-KEM-1024"]) {
+  test(`${algorithm} shares the same secret with OpenSSL in either direction`, () => {
+    const kem = createKem(wasm, algorithm);
+    const native = generateKeyPairSync(algorithm.toLowerCase());
+    const local = kem.keyGen();
+    const toNative = kem.encapsulate(rawPublicKey(native.publicKey));
+    assert.deepEqual(decapsulate(native.privateKey, toNative.ciphertext), Buffer.from(toNative.sharedSecret));
+    const toLocal = encapsulate(nativePublicKey(algorithm, local.publicKey));
+    assert.deepEqual(Buffer.from(kem.decapsulate(toLocal.ciphertext, local.secretKey)), toLocal.sharedKey);
+  });
+}

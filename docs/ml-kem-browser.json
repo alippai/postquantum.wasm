@@ -1,0 +1,164 @@
+{
+  "cpu": "AMD Ryzen AI 9 HX 370 w/ Radeon 890M",
+  "platform": "win32 x64",
+  "method": "Seven fresh Chrome processes, each with one warmup batch and seven timed batches of 500 public API calls per operation. Cases rotate between batches. Entries are per-process medians rounded to 0.1 microsecond.",
+  "baselineCommit": "e44158a",
+  "unit": "microseconds per public API call",
+  "samples": [
+    {
+      "release1024": {
+        "keyGen": 31.6,
+        "encapsulate": 27.4,
+        "decapsulate": 31.2,
+        "prepared": 15.2
+      },
+      "baseline1024": {
+        "keyGen": 31.6,
+        "encapsulate": 26.4,
+        "decapsulate": 29.6,
+        "prepared": 14.6
+      },
+      "release768": {
+        "keyGen": 20.8,
+        "encapsulate": 19.2,
+        "decapsulate": 21.8,
+        "prepared": 11.8
+      }
+    },
+    {
+      "baseline1024": {
+        "keyGen": 31.4,
+        "encapsulate": 26.4,
+        "decapsulate": 30.2,
+        "prepared": 14.6
+      },
+      "release768": {
+        "keyGen": 21.6,
+        "encapsulate": 18.8,
+        "decapsulate": 21.8,
+        "prepared": 11.8
+      },
+      "release1024": {
+        "keyGen": 31.6,
+        "encapsulate": 26.8,
+        "decapsulate": 31.6,
+        "prepared": 15.2
+      }
+    },
+    {
+      "release768": {
+        "keyGen": 21.4,
+        "encapsulate": 19,
+        "decapsulate": 21.8,
+        "prepared": 12
+      },
+      "release1024": {
+        "keyGen": 31.8,
+        "encapsulate": 27,
+        "decapsulate": 31,
+        "prepared": 15.4
+      },
+      "baseline1024": {
+        "keyGen": 31.6,
+        "encapsulate": 26.4,
+        "decapsulate": 30.4,
+        "prepared": 14.6
+      }
+    },
+    {
+      "release1024": {
+        "keyGen": 31.8,
+        "encapsulate": 27.8,
+        "decapsulate": 31.6,
+        "prepared": 15.6
+      },
+      "baseline1024": {
+        "keyGen": 32.2,
+        "encapsulate": 27.2,
+        "decapsulate": 30.8,
+        "prepared": 14.8
+      },
+      "release768": {
+        "keyGen": 20.8,
+        "encapsulate": 19.2,
+        "decapsulate": 22,
+        "prepared": 11.8
+      }
+    },
+    {
+      "baseline1024": {
+        "keyGen": 31.4,
+        "encapsulate": 26.8,
+        "decapsulate": 29.8,
+        "prepared": 14.6
+      },
+      "release768": {
+        "keyGen": 21,
+        "encapsulate": 19.2,
+        "decapsulate": 21.8,
+        "prepared": 11.6
+      },
+      "release1024": {
+        "keyGen": 31.4,
+        "encapsulate": 27.2,
+        "decapsulate": 31.4,
+        "prepared": 15.4
+      }
+    },
+    {
+      "release768": {
+        "keyGen": 20.6,
+        "encapsulate": 19.2,
+        "decapsulate": 21.6,
+        "prepared": 11.8
+      },
+      "release1024": {
+        "keyGen": 32,
+        "encapsulate": 27.4,
+        "decapsulate": 31.4,
+        "prepared": 15.6
+      },
+      "baseline1024": {
+        "keyGen": 31.8,
+        "encapsulate": 26.8,
+        "decapsulate": 30.6,
+        "prepared": 14.6
+      }
+    },
+    {
+      "release1024": {
+        "keyGen": 32.6,
+        "encapsulate": 28,
+        "decapsulate": 31.4,
+        "prepared": 15.8
+      },
+      "baseline1024": {
+        "keyGen": 32.4,
+        "encapsulate": 26.6,
+        "decapsulate": 30.4,
+        "prepared": 14.8
+      },
+      "release768": {
+        "keyGen": 21,
+        "encapsulate": 21.2,
+        "decapsulate": 22.2,
+        "prepared": 11.8
+      }
+    }
+  ],
+  "chrome": "158.0.8127.108",
+  "artifacts": {
+    "release": {
+      "sha256": "f8c17315239cbd340d21fe904462ee3a4e598be5fb251a09b683a6e3f996950b",
+      "raw": 34725,
+      "gzip": 15262,
+      "brotli": 13410
+    },
+    "baseline": {
+      "sha256": "47836ae55b823a0ee974721f09015a11ddd53420b1fa7e7be1bdda359cb39dd6",
+      "raw": 34150,
+      "gzip": 15098,
+      "brotli": 13281
+    }
+  }
+}

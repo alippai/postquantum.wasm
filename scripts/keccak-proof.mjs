@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { checkFullBlock, checkStream } from "./sponge-proof.mjs";
 
 // Lift the straight-line round body after checking the surrounding Wasm
 // schedule. Each SIMD instruction in the supported subset acts independently
@@ -173,6 +174,7 @@ function liftScalar(functions) {
   assert.equal(skipAbsorb[0], "if");
   assert.deepEqual(skipAbsorb[1], local(2));
   assert.equal(skipAbsorb[2][0], "then");
+  checkFullBlock(skipAbsorb[2].slice(1));
   assert.deepEqual(initialize, ["local.set", "3", i32(0)]);
   assert.deepEqual(repeat, ["br_if", "0", ["i32.and", ["i32.ne", local(2), i32(0)],
     ["i32.ge_u", local(21), local(2)]]]);
@@ -230,11 +232,12 @@ function leanRound(name, expressions) {
 }
 
 export function keccakCertificate(fields) {
+  checkStream(fields);
   const functions = fields.filter(field => field[0] === "func");
   const { complemented, scalar } = liftScalar(functions);
   const pair = liftPair(functions);
   const sections = [
-    "import Keccak",
+    "import Sponge",
     "set_option warningAsError true",
     "set_option maxRecDepth 4096",
     "namespace Keccak",
@@ -293,6 +296,25 @@ theorem paired_lane_permutation_correct (s : State) :
     · exact pair_round_correct s rc i hi
     · simp [pairLaneRound, round, hi]
   rw [same, constants_correct]
+
+-- Specialize the streaming refinement to the permutation lifted above.
+theorem shake256_full_blocks (s : State) (blocks : List (List Shake256.Byte)) :
+    blocks.foldl (fun enc bs => constants.foldl scalarRound (Shake256.mix enc 0 bs)) (toggle complemented s) =
+      toggle complemented (blocks.foldl (fun st bs =>
+        ((List.range 24).map roundConstant).foldl round (Shake256.mix st 0 bs)) s) := by
+  induction blocks generalizing s with
+  | nil => rfl
+  | cons block tail ih =>
+    simp only [List.foldl_cons, Shake256.mix_complemented, scalarRounds_encoded]
+    rw [ih, constants_correct]
+
+theorem shake256_streaming (chunks : List (List Shake256.Byte)) (sizes : List Nat) :
+    let impl := fun s => toggle complemented (constants.foldl scalarRound (toggle complemented s))
+    let fips := fun s => ((List.range 24).map roundConstant).foldl round s
+    Shake256.reads impl (Shake256.finalState impl (Shake256.updates impl (fun _ => 0) 0 chunks), 0) sizes =
+      Shake256.prefixBytes (Shake256.output fips (Shake256.specAbsorb fips (fun _ => 0) chunks.flatten, 0)) 0 sizes.sum := by
+  simp only [scalar_permutation_correct]
+  apply Shake256.streaming_correct
 `.trim());
   return sections.join("\n\n") + "\n\nend Keccak\n";
 }

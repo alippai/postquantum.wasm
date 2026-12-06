@@ -1,8 +1,12 @@
   ;; FIPS 203. Polynomials hold 256 little-endian u16 coefficients in [0, q).
+  ;; Only the public ranks k=3 and k=4 enter these functions. Both use eta=2.
+  ;; Their compression widths (du,dv) are (10,4) and (11,5), respectively.
+  ;; A 12-bit encoded polynomial occupies 384 bytes, a decoded one 512 bytes.
   ;; The private KEM instance reserves [16384, 24576) for this workspace.
   (global $ml_io_base (export "ml_kem_io_base") i32 (i32.const 24576))
-  ;; Prepared key: decoded s (2048), decoded t (2048), H(ek) and z (64),
-  ;; then the row-major transposed public matrix (8192).
+  (export "ml_kem_768_io_base" (global $ml_io_base))
+  ;; Both ranks store decoded s and t, H(ek) and z, then k*k transposed matrix polynomials.
+  (global (export "ml_kem_768_prepared_key_bytes") i32 (i32.const 7744))
   (global (export "ml_kem_prepared_key_bytes") i32 (i32.const 12352))
   (global $ml_zetas i32 (i32.const 16384))
   (global $ml_vector i32 (i32.const 16640)) ;; Four NTT polynomials
@@ -323,9 +327,12 @@
       (local.set $poly (i32.add (local.get $poly) (i32.const 2)))
       (br_if $coefficients (i32.lt_u (local.get $poly) (local.get $end)))))
 
-  (func $ml_check_pk (param $pk i32) (result i32)
+  (func $ml_ciphertext_bytes (param $k i32) (result i32)
+    (select (i32.const 1088) (i32.const 1568) (i32.eq (local.get $k) (i32.const 3))))
+
+  (func $ml_check_pk (param $k i32) (param $pk i32) (result i32)
     (local $end i32) (local $pair i32) (local $bad i32)
-    (local.set $end (i32.add (local.get $pk) (i32.const 1536)))
+    (local.set $end (i32.add (local.get $pk) (i32.mul (local.get $k) (i32.const 384))))
     (loop $pairs
       (local.set $pair (i32.load (local.get $pk)))
       (local.set $bad (i32.or (local.get $bad) (i32.or
@@ -335,14 +342,14 @@
       (br_if $pairs (i32.lt_u (local.get $pk) (local.get $end))))
     (i32.eqz (local.get $bad)))
 
-  (func $ml_matrix_row (param $rho i32) (param $row i32) (param $transpose i32) (param $matrix i32)
+  (func $ml_matrix_row (param $k i32) (param $rho i32) (param $row i32) (param $transpose i32) (param $matrix i32)
     (local $j i32) (local $poly i32)
     (memory.fill (global.get $ml_acc) (i32.const 0) (i32.const 512))
     (loop $columns
       (if (local.get $matrix)
         (then
           (local.set $poly (i32.add (local.get $matrix)
-            (i32.shl (i32.add (i32.shl (local.get $row) (i32.const 2)) (local.get $j)) (i32.const 9)))))
+            (i32.shl (i32.add (i32.mul (local.get $row) (local.get $k)) (local.get $j)) (i32.const 9)))))
         (else
           (local.set $poly (global.get $ml_matrix))
           (call $ml_sample_ntt (local.get $rho)
@@ -352,9 +359,9 @@
       (call $ml_product (global.get $ml_acc) (local.get $poly)
         (i32.add (global.get $ml_vector) (i32.shl (local.get $j) (i32.const 9))))
       (local.set $j (i32.add (local.get $j) (i32.const 1)))
-      (br_if $columns (i32.lt_u (local.get $j) (i32.const 4)))))
+      (br_if $columns (i32.lt_u (local.get $j) (local.get $k)))))
 
-  (func $ml_sample_vector (param $seed i32)
+  (func $ml_sample_vector (param $k i32) (param $seed i32)
     (local $i i32) (local $p i32)
     (local.set $p (global.get $ml_vector))
     (loop $sample
@@ -362,20 +369,20 @@
       (call $ml_ntt (local.get $p) (i32.const 0))
       (local.set $p (i32.add (local.get $p) (i32.const 512)))
       (local.set $i (i32.add (local.get $i) (i32.const 1)))
-      (br_if $sample (i32.lt_u (local.get $i) (i32.const 4)))))
+      (br_if $sample (i32.lt_u (local.get $i) (local.get $k)))))
 
-  (func (export "ml_kem_keygen") (param $seed i32) (param $pk i32) (param $sk i32) (result i32)
+  (func $ml_api_keygen (param $k i32) (param $seed i32) (param $pk i32) (param $sk i32) (result i32)
     (local $i i32)
     (call $ml_init)
     (memory.copy (global.get $ml_seed) (local.get $seed) (i32.const 32))
-    (i32.store8 offset=32 (global.get $ml_seed) (i32.const 4))
+    (i32.store8 offset=32 (global.get $ml_seed) (local.get $k))
     (call $kem_sponge (i32.const 72) (i32.const 6) (global.get $ml_seed) (i32.const 33)
       (global.get $ml_digest) (i32.const 64))
-    (call $ml_sample_vector (i32.add (global.get $ml_digest) (i32.const 32)))
+    (call $ml_sample_vector (local.get $k) (i32.add (global.get $ml_digest) (i32.const 32)))
     (loop $rows
-      (call $ml_matrix_row (global.get $ml_digest) (local.get $i) (i32.const 0) (i32.const 0))
+      (call $ml_matrix_row (local.get $k) (global.get $ml_digest) (local.get $i) (i32.const 0) (i32.const 0))
       (call $ml_sample_noise (global.get $ml_poly) (i32.add (global.get $ml_digest) (i32.const 32))
-        (i32.add (local.get $i) (i32.const 4)))
+        (i32.add (local.get $i) (local.get $k)))
       (call $ml_ntt (global.get $ml_poly) (i32.const 0))
       (call $ml_add (global.get $ml_acc) (global.get $ml_acc) (global.get $ml_poly))
       (call $ml_encode (i32.add (local.get $pk) (i32.mul (local.get $i) (i32.const 384)))
@@ -383,27 +390,31 @@
       (call $ml_encode (i32.add (local.get $sk) (i32.mul (local.get $i) (i32.const 384)))
         (i32.add (global.get $ml_vector) (i32.shl (local.get $i) (i32.const 9))) (i32.const 12))
       (local.set $i (i32.add (local.get $i) (i32.const 1)))
-      (br_if $rows (i32.lt_u (local.get $i) (i32.const 4))))
-    (memory.copy (i32.add (local.get $pk) (i32.const 1536)) (global.get $ml_digest) (i32.const 32))
-    (memory.copy (i32.add (local.get $sk) (i32.const 1536)) (local.get $pk) (i32.const 1568))
-    (call $kem_sponge (i32.const 136) (i32.const 6) (local.get $pk) (i32.const 1568)
-      (i32.add (local.get $sk) (i32.const 3104)) (i32.const 32))
-    (memory.copy (i32.add (local.get $sk) (i32.const 3136)) (i32.add (local.get $seed) (i32.const 32)) (i32.const 32))
+      (br_if $rows (i32.lt_u (local.get $i) (local.get $k))))
+    ;; ek = t || rho; dk = s || ek || H(ek) || z.
+    (memory.copy (i32.add (local.get $pk) (i32.mul (local.get $k) (i32.const 384)))
+      (global.get $ml_digest) (i32.const 32))
+    (memory.copy (i32.add (local.get $sk) (i32.mul (local.get $k) (i32.const 384)))
+      (local.get $pk) (i32.add (i32.mul (local.get $k) (i32.const 384)) (i32.const 32)))
+    (call $kem_sponge (i32.const 136) (i32.const 6) (local.get $pk)
+      (i32.add (i32.mul (local.get $k) (i32.const 384)) (i32.const 32))
+      (i32.add (local.get $sk) (i32.add (i32.mul (local.get $k) (i32.const 768)) (i32.const 32))) (i32.const 32))
+    (memory.copy (i32.add (local.get $sk) (i32.add (i32.mul (local.get $k) (i32.const 768)) (i32.const 64))) (i32.add (local.get $seed) (i32.const 32)) (i32.const 32))
     (call $clear_polynomial_workspace (global.get $ml_io_base))
     (i32.const 1))
 
-  (func $ml_encrypt (param $pk i32) (param $m i32) (param $r i32) (param $ct i32) (param $matrix i32)
+  (func $ml_encrypt (param $k i32) (param $pk i32) (param $m i32) (param $r i32) (param $ct i32) (param $matrix i32)
     (local $i i32) (local $poly i32)
-    (call $ml_sample_vector (local.get $r))
+    (call $ml_sample_vector (local.get $k) (local.get $r))
     (loop $rows
-      (call $ml_matrix_row (i32.add (local.get $pk) (i32.const 1536)) (local.get $i) (i32.const 1) (local.get $matrix))
+      (call $ml_matrix_row (local.get $k) (i32.add (local.get $pk) (i32.mul (local.get $k) (i32.const 384))) (local.get $i) (i32.const 1) (local.get $matrix))
       (call $ml_ntt (global.get $ml_acc) (i32.const 1))
-      (call $ml_sample_noise (global.get $ml_poly) (local.get $r) (i32.add (local.get $i) (i32.const 4)))
+      (call $ml_sample_noise (global.get $ml_poly) (local.get $r) (i32.add (local.get $i) (local.get $k)))
       (call $ml_add (global.get $ml_acc) (global.get $ml_acc) (global.get $ml_poly))
-      (call $ml_encode (i32.add (local.get $ct) (i32.mul (local.get $i) (i32.const 352)))
-        (global.get $ml_acc) (i32.const 11))
+      (call $ml_encode (i32.add (local.get $ct) (i32.mul (local.get $i) (i32.shl (i32.add (local.get $k) (i32.const 7)) (i32.const 5))))
+        (global.get $ml_acc) (i32.add (local.get $k) (i32.const 7)))
       (local.set $i (i32.add (local.get $i) (i32.const 1)))
-      (br_if $rows (i32.lt_u (local.get $i) (i32.const 4))))
+      (br_if $rows (i32.lt_u (local.get $i) (local.get $k))))
     (local.set $i (i32.const 0))
     (memory.fill (global.get $ml_acc) (i32.const 0) (i32.const 512))
     (loop $dot
@@ -415,20 +426,20 @@
       (call $ml_product (global.get $ml_acc) (local.get $poly)
         (i32.add (global.get $ml_vector) (i32.shl (local.get $i) (i32.const 9))))
       (local.set $i (i32.add (local.get $i) (i32.const 1)))
-      (br_if $dot (i32.lt_u (local.get $i) (i32.const 4))))
+      (br_if $dot (i32.lt_u (local.get $i) (local.get $k))))
     (call $ml_ntt (global.get $ml_acc) (i32.const 1))
-    (call $ml_sample_noise (global.get $ml_poly) (local.get $r) (i32.const 8))
+    (call $ml_sample_noise (global.get $ml_poly) (local.get $r) (i32.mul (local.get $k) (i32.const 2)))
     (call $ml_add (global.get $ml_acc) (global.get $ml_acc) (global.get $ml_poly))
     (call $ml_decode (global.get $ml_poly) (local.get $m) (i32.const 1))
     (call $ml_add (global.get $ml_acc) (global.get $ml_acc) (global.get $ml_poly))
-    (call $ml_encode (i32.add (local.get $ct) (i32.const 1408)) (global.get $ml_acc) (i32.const 5)))
+    (call $ml_encode (i32.add (local.get $ct) (i32.mul (local.get $k) (i32.shl (i32.add (local.get $k) (i32.const 7)) (i32.const 5)))) (global.get $ml_acc) (i32.add (local.get $k) (i32.const 1))))
 
-  (func $ml_decrypt (param $sk i32) (param $ct i32) (param $m i32) (param $matrix i32)
+  (func $ml_decrypt (param $k i32) (param $sk i32) (param $ct i32) (param $m i32) (param $matrix i32)
     (local $i i32) (local $poly i32) (local $diff v128)
     (memory.fill (global.get $ml_acc) (i32.const 0) (i32.const 512))
     (loop $dot
-      (call $ml_decode (global.get $ml_poly) (i32.add (local.get $ct) (i32.mul (local.get $i) (i32.const 352)))
-        (i32.const 11))
+      (call $ml_decode (global.get $ml_poly) (i32.add (local.get $ct) (i32.mul (local.get $i) (i32.shl (i32.add (local.get $k) (i32.const 7)) (i32.const 5))))
+        (i32.add (local.get $k) (i32.const 7)))
       (call $ml_ntt (global.get $ml_poly) (i32.const 0))
       (if (local.get $matrix)
         (then (local.set $poly (i32.add (local.get $sk) (i32.shl (local.get $i) (i32.const 9)))))
@@ -437,9 +448,9 @@
           (call $ml_decode (local.get $poly) (i32.add (local.get $sk) (i32.mul (local.get $i) (i32.const 384))) (i32.const 12))))
       (call $ml_product (global.get $ml_acc) (global.get $ml_poly) (local.get $poly))
       (local.set $i (i32.add (local.get $i) (i32.const 1)))
-      (br_if $dot (i32.lt_u (local.get $i) (i32.const 4))))
+      (br_if $dot (i32.lt_u (local.get $i) (local.get $k))))
     (call $ml_ntt (global.get $ml_acc) (i32.const 1))
-    (call $ml_decode (global.get $ml_poly) (i32.add (local.get $ct) (i32.const 1408)) (i32.const 5))
+    (call $ml_decode (global.get $ml_poly) (i32.add (local.get $ct) (i32.mul (local.get $k) (i32.shl (i32.add (local.get $k) (i32.const 7)) (i32.const 5)))) (i32.add (local.get $k) (i32.const 1)))
     (local.set $i (i32.const 0))
     (loop $subtract
       (local.set $diff (i16x8.sub
@@ -452,68 +463,72 @@
       (br_if $subtract (i32.lt_u (local.get $i) (i32.const 512))))
     (call $ml_encode (local.get $m) (global.get $ml_poly) (i32.const 1)))
 
-  (func (export "ml_kem_encapsulate") (param $seed i32) (param $pk i32)
+  (func $ml_api_encapsulate (param $k i32) (param $seed i32) (param $pk i32)
     (param $ct i32) (param $key i32) (result i32)
-    (if (i32.eqz (call $ml_check_pk (local.get $pk))) (then (return (i32.const 0))))
+    (if (i32.eqz (call $ml_check_pk (local.get $k) (local.get $pk))) (then (return (i32.const 0))))
     (call $ml_init)
     (memory.copy (global.get $ml_message) (local.get $seed) (i32.const 32))
-    (call $kem_sponge (i32.const 136) (i32.const 6) (local.get $pk) (i32.const 1568)
+    (call $kem_sponge (i32.const 136) (i32.const 6) (local.get $pk) (i32.add (i32.mul (local.get $k) (i32.const 384)) (i32.const 32))
       (i32.add (global.get $ml_message) (i32.const 32)) (i32.const 32))
     (call $kem_sponge (i32.const 72) (i32.const 6) (global.get $ml_message) (i32.const 64)
       (global.get $ml_digest) (i32.const 64))
-    (call $ml_encrypt (local.get $pk) (local.get $seed)
+    (call $ml_encrypt (local.get $k) (local.get $pk) (local.get $seed)
       (i32.add (global.get $ml_digest) (i32.const 32)) (local.get $ct) (i32.const 0))
     (memory.copy (local.get $key) (global.get $ml_digest) (i32.const 32))
     (call $clear_polynomial_workspace (global.get $ml_io_base))
     (i32.const 1))
 
-  (func $ml_check_sk (param $sk i32) (result i32)
-    (call $kem_sponge (i32.const 136) (i32.const 6) (i32.add (local.get $sk) (i32.const 1536)) (i32.const 1568)
+  (func $ml_check_sk (param $k i32) (param $sk i32) (result i32)
+    (call $kem_sponge (i32.const 136) (i32.const 6) (i32.add (local.get $sk) (i32.mul (local.get $k) (i32.const 384))) (i32.add (i32.mul (local.get $k) (i32.const 384)) (i32.const 32))
       (global.get $ml_digest) (i32.const 32))
-    (call $sig_equal (global.get $ml_digest) (i32.add (local.get $sk) (i32.const 3104)) (i32.const 32))
+    (call $sig_equal (global.get $ml_digest) (i32.add (local.get $sk) (i32.add (i32.mul (local.get $k) (i32.const 768)) (i32.const 32))) (i32.const 32))
     (memory.fill (global.get $ml_digest) (i32.const 0) (i32.const 32))
     (call $sponge_clear_workspace))
 
-  (func $ml_decapsulate
+  (func $ml_decapsulate (param $k i32)
     (param $ct i32) (param $sk i32) (param $key i32) (param $matrix i32) (result i32)
     (local $pk i32) (local $hash i32)
-    (local.set $pk (i32.add (local.get $sk) (select (i32.const 2048) (i32.const 1536) (local.get $matrix))))
-    (local.set $hash (i32.add (local.get $sk) (select (i32.const 4096) (i32.const 3104) (local.get $matrix))))
+    (local.set $pk (i32.add (local.get $sk) (select
+      (i32.mul (local.get $k) (i32.const 512))
+      (i32.mul (local.get $k) (i32.const 384)) (local.get $matrix))))
+    (local.set $hash (i32.add (local.get $sk) (select
+      (i32.mul (local.get $k) (i32.const 1024))
+      (i32.add (i32.mul (local.get $k) (i32.const 768)) (i32.const 32)) (local.get $matrix))))
     (call $ml_init)
-    (call $ml_decrypt (local.get $sk) (local.get $ct) (global.get $ml_message) (local.get $matrix))
+    (call $ml_decrypt (local.get $k) (local.get $sk) (local.get $ct) (global.get $ml_message) (local.get $matrix))
     (memory.copy (i32.add (global.get $ml_message) (i32.const 32))
       (local.get $hash) (i32.const 32))
     (call $kem_sponge (i32.const 72) (i32.const 6) (global.get $ml_message) (i32.const 64)
       (global.get $ml_digest) (i32.const 64))
     (memory.copy (global.get $ml_reject) (i32.add (local.get $hash) (i32.const 32)) (i32.const 32))
-    (memory.copy (i32.add (global.get $ml_reject) (i32.const 32)) (local.get $ct) (i32.const 1568))
-    (call $sig_hash (global.get $ml_reject) (i32.const 1600) (global.get $ml_reject) (i32.const 32))
-    (call $ml_encrypt (local.get $pk) (global.get $ml_message)
+    (memory.copy (i32.add (global.get $ml_reject) (i32.const 32)) (local.get $ct) (call $ml_ciphertext_bytes (local.get $k)))
+    (call $sig_hash (global.get $ml_reject) (i32.add (call $ml_ciphertext_bytes (local.get $k)) (i32.const 32)) (global.get $ml_reject) (i32.const 32))
+    (call $ml_encrypt (local.get $k) (local.get $pk) (global.get $ml_message)
       (i32.add (global.get $ml_digest) (i32.const 32)) (global.get $ml_trial) (local.get $matrix))
     (call $kem_select (local.get $key) (global.get $ml_digest) (global.get $ml_reject)
-      (call $sig_equal (local.get $ct) (global.get $ml_trial) (i32.const 1568)))
+      (call $sig_equal (local.get $ct) (global.get $ml_trial) (call $ml_ciphertext_bytes (local.get $k))))
     (call $clear_polynomial_workspace (global.get $ml_io_base))
     (i32.const 1))
 
-  (func (export "ml_kem_decapsulate_prepared") (param $ct i32) (param $prepared i32) (param $key i32) (result i32)
-    (call $ml_decapsulate (local.get $ct) (local.get $prepared) (local.get $key)
-      (i32.add (local.get $prepared) (i32.const 4160))))
+  (func $ml_api_decapsulate_prepared (param $k i32) (param $ct i32) (param $prepared i32) (param $key i32) (result i32)
+    (call $ml_decapsulate (local.get $k) (local.get $ct) (local.get $prepared) (local.get $key)
+      (i32.add (local.get $prepared) (i32.add (i32.mul (local.get $k) (i32.const 1024)) (i32.const 64)))))
 
-  (func (export "ml_kem_decapsulate") (param $ct i32) (param $sk i32) (param $key i32) (result i32)
-    (if (i32.eqz (call $ml_check_sk (local.get $sk))) (then (return (i32.const 0))))
-    (call $ml_decapsulate (local.get $ct) (local.get $sk) (local.get $key) (i32.const 0)))
+  (func $ml_api_decapsulate (param $k i32) (param $ct i32) (param $sk i32) (param $key i32) (result i32)
+    (if (i32.eqz (call $ml_check_sk (local.get $k) (local.get $sk))) (then (return (i32.const 0))))
+    (call $ml_decapsulate (local.get $k) (local.get $ct) (local.get $sk) (local.get $key) (i32.const 0)))
 
-  (func (export "ml_kem_prepare_decapsulation") (param $sk i32) (param $prepared i32) (result i32)
-    (local $i i32) (local $matrix i32) (local $rho i32)
-    (if (i32.eqz (call $ml_check_sk (local.get $sk))) (then (return (i32.const 0))))
+  (func $ml_api_prepare_decapsulation (param $k i32) (param $sk i32) (param $prepared i32) (result i32)
+    (local $i i32) (local $j i32) (local $matrix i32) (local $rho i32)
+    (if (i32.eqz (call $ml_check_sk (local.get $k) (local.get $sk))) (then (return (i32.const 0))))
     ;; Preserve overlapping raw inputs using two adjacent scratch regions.
     ;; Together the rejection and trial regions hold one encoded key.
     (if (select
-        (i32.lt_u (i32.sub (local.get $prepared) (local.get $sk)) (i32.const 3168))
-        (i32.lt_u (i32.sub (local.get $sk) (local.get $prepared)) (i32.const 12352))
+        (i32.lt_u (i32.sub (local.get $prepared) (local.get $sk)) (i32.add (i32.mul (local.get $k) (i32.const 768)) (i32.const 96)))
+        (i32.lt_u (i32.sub (local.get $sk) (local.get $prepared)) (select (i32.const 7744) (i32.const 12352) (i32.eq (local.get $k) (i32.const 3))))
         (i32.ge_u (local.get $prepared) (local.get $sk)))
       (then
-        (memory.copy (global.get $ml_reject) (local.get $sk) (i32.const 3168))
+        (memory.copy (global.get $ml_reject) (local.get $sk) (i32.add (i32.mul (local.get $k) (i32.const 768)) (i32.const 96)))
         (local.set $sk (global.get $ml_reject))))
     (local.set $matrix (local.get $prepared))
     (local.set $rho (local.get $sk))
@@ -522,15 +537,48 @@
       (local.set $matrix (i32.add (local.get $matrix) (i32.const 512)))
       (local.set $rho (i32.add (local.get $rho) (i32.const 384)))
       (local.set $i (i32.add (local.get $i) (i32.const 1)))
-      (br_if $decoded (i32.lt_u (local.get $i) (i32.const 8))))
-    (memory.copy (local.get $matrix) (i32.add (local.get $sk) (i32.const 3104)) (i32.const 64))
+      (br_if $decoded (i32.lt_u (local.get $i) (i32.mul (local.get $k) (i32.const 2)))))
+    (memory.copy (local.get $matrix) (i32.add (local.get $sk) (i32.add (i32.mul (local.get $k) (i32.const 768)) (i32.const 32))) (i32.const 64))
     (local.set $matrix (i32.add (local.get $matrix) (i32.const 64)))
     (local.set $i (i32.const 0))
-    (loop $samples
-      (call $ml_sample_ntt (local.get $rho) (i32.shr_u (local.get $i) (i32.const 2))
-        (i32.and (local.get $i) (i32.const 3)) (local.get $matrix))
-      (local.set $matrix (i32.add (local.get $matrix) (i32.const 512)))
+    (loop $rows
+      (local.set $j (i32.const 0))
+      (loop $columns
+        (call $ml_sample_ntt (local.get $rho) (local.get $i) (local.get $j) (local.get $matrix))
+        (local.set $matrix (i32.add (local.get $matrix) (i32.const 512)))
+        (local.set $j (i32.add (local.get $j) (i32.const 1)))
+        (br_if $columns (i32.lt_u (local.get $j) (local.get $k))))
       (local.set $i (i32.add (local.get $i) (i32.const 1)))
-      (br_if $samples (i32.lt_u (local.get $i) (i32.const 16))))
+      (br_if $rows (i32.lt_u (local.get $i) (local.get $k))))
     (call $clear_polynomial_workspace (global.get $ml_io_base))
     (i32.const 1))
+
+  (func (export "ml_kem_keygen") (param $seed i32) (param $pk i32) (param $sk i32) (result i32)
+    (call $ml_api_keygen (i32.const 4) (local.get $seed) (local.get $pk) (local.get $sk)))
+
+  (func (export "ml_kem_768_keygen") (param $seed i32) (param $pk i32) (param $sk i32) (result i32)
+    (call $ml_api_keygen (i32.const 3) (local.get $seed) (local.get $pk) (local.get $sk)))
+
+  (func (export "ml_kem_encapsulate") (param $seed i32) (param $pk i32) (param $ct i32) (param $key i32) (result i32)
+    (call $ml_api_encapsulate (i32.const 4) (local.get $seed) (local.get $pk) (local.get $ct) (local.get $key)))
+
+  (func (export "ml_kem_768_encapsulate") (param $seed i32) (param $pk i32) (param $ct i32) (param $key i32) (result i32)
+    (call $ml_api_encapsulate (i32.const 3) (local.get $seed) (local.get $pk) (local.get $ct) (local.get $key)))
+
+  (func (export "ml_kem_decapsulate_prepared") (param $ct i32) (param $prepared i32) (param $key i32) (result i32)
+    (call $ml_api_decapsulate_prepared (i32.const 4) (local.get $ct) (local.get $prepared) (local.get $key)))
+
+  (func (export "ml_kem_768_decapsulate_prepared") (param $ct i32) (param $prepared i32) (param $key i32) (result i32)
+    (call $ml_api_decapsulate_prepared (i32.const 3) (local.get $ct) (local.get $prepared) (local.get $key)))
+
+  (func (export "ml_kem_decapsulate") (param $ct i32) (param $sk i32) (param $key i32) (result i32)
+    (call $ml_api_decapsulate (i32.const 4) (local.get $ct) (local.get $sk) (local.get $key)))
+
+  (func (export "ml_kem_768_decapsulate") (param $ct i32) (param $sk i32) (param $key i32) (result i32)
+    (call $ml_api_decapsulate (i32.const 3) (local.get $ct) (local.get $sk) (local.get $key)))
+
+  (func (export "ml_kem_prepare_decapsulation") (param $sk i32) (param $prepared i32) (result i32)
+    (call $ml_api_prepare_decapsulation (i32.const 4) (local.get $sk) (local.get $prepared)))
+
+  (func (export "ml_kem_768_prepare_decapsulation") (param $sk i32) (param $prepared i32) (result i32)
+    (call $ml_api_prepare_decapsulation (i32.const 3) (local.get $sk) (local.get $prepared)))

@@ -8,7 +8,6 @@ import { instantiateShake256 } from "../src/shake256.mjs";
 
 const wasm = await readFile(new URL("../dist/shake256.wasm", import.meta.url));
 const shake = await instantiateShake256(wasm);
-const acvp = JSON.parse(gunzipSync(await readFile(new URL("./kem/ml-kem-1024.json.gz", import.meta.url))));
 const team = JSON.parse(await readFile(new URL("./kem/team-kats.json", import.meta.url), "utf8"));
 
 const bytes = hex => Uint8Array.from(Buffer.from(hex, "hex"));
@@ -22,6 +21,7 @@ function hash(name, parts, outputLength) {
 
 function rejection(algorithm, pk, sk, ct) {
   switch (algorithm) {
+    case "ML-KEM-768":
     case "ML-KEM-1024":
       return hash("shake256", [sk.subarray(-32), ct], 32);
     case "FrodoKEM-1344-SHAKE":
@@ -37,48 +37,106 @@ function rejection(algorithm, pk, sk, ct) {
   throw new Error("Unknown parameter set");
 }
 
-for (const group of acvp) {
-  test(`NIST ACVP ML-KEM-1024 ${group.operation} (${group.tests.length} cases)`, () => {
-    const core = kemInternal(shake, "ML-KEM-1024");
-    for (const vector of group.tests) {
-      const label = `tgId ${group.tgId}, tcId ${vector.tcId}`;
-      switch (group.operation) {
-        case "keyGen": {
-          const { publicKey, secretKey } = core.keyGen(bytes(vector.d + vector.z));
-          assert.equal(hex(publicKey), vector.ek.toLowerCase(), label);
-          assert.equal(hex(secretKey), vector.dk.toLowerCase(), label);
-          break;
-        }
-        case "encapsulation": {
-          const { ciphertext, sharedSecret } = core.encapsulate(bytes(vector.ek), bytes(vector.m));
-          assert.equal(hex(ciphertext), vector.c.toLowerCase(), label);
-          assert.equal(hex(sharedSecret), vector.k.toLowerCase(), label);
-          break;
-        }
-        case "decapsulation":
-          assert.equal(hex(core.decapsulate(bytes(vector.c), bytes(vector.dk))), vector.k.toLowerCase(), label);
-          break;
-        case "encapsulationKeyCheck": {
-          const run = () => core.encapsulate(bytes(vector.ek), new Uint8Array(core.encapsulateBytes));
-          if (vector.testPassed) assert.doesNotThrow(run, label);
-          else assert.throws(run, RangeError, label);
-          break;
-        }
-        case "decapsulationKeyCheck": {
-          const run = () => core.decapsulate(new Uint8Array(core.ciphertextBytes), bytes(vector.dk));
-          const load = () => core.prepareDecapsulator(bytes(vector.dk));
-          if (vector.testPassed) {
-            assert.doesNotThrow(run, label);
-            load().destroy();
-          } else {
-            assert.throws(run, RangeError, label);
-            assert.throws(load, RangeError, label);
+for (const algorithm of ["ML-KEM-768", "ML-KEM-1024"]) {
+  const prefix = algorithm === "ML-KEM-768" ? "ml_kem_768" : "ml_kem";
+  const path = new URL(`./kem/${algorithm.toLowerCase()}.json.gz`, import.meta.url);
+  const acvp = JSON.parse(gunzipSync(await readFile(path)));
+  for (const group of acvp) {
+    test(`NIST ACVP ${algorithm} ${group.operation} (${group.tests.length} cases)`, () => {
+      const core = kemInternal(shake, algorithm);
+      for (const vector of group.tests) {
+        const label = `tgId ${group.tgId}, tcId ${vector.tcId}`;
+        switch (group.operation) {
+          case "keyGen": {
+            const { publicKey, secretKey } = core.keyGen(bytes(vector.d + vector.z));
+            assert.equal(hex(publicKey), vector.ek.toLowerCase(), label);
+            assert.equal(hex(secretKey), vector.dk.toLowerCase(), label);
+            break;
           }
-          break;
+          case "encapsulation": {
+            const { ciphertext, sharedSecret } = core.encapsulate(bytes(vector.ek), bytes(vector.m));
+            assert.equal(hex(ciphertext), vector.c.toLowerCase(), label);
+            assert.equal(hex(sharedSecret), vector.k.toLowerCase(), label);
+            break;
+          }
+          case "decapsulation":
+            assert.equal(hex(core.decapsulate(bytes(vector.c), bytes(vector.dk))), vector.k.toLowerCase(), label);
+            break;
+          case "encapsulationKeyCheck": {
+            const run = () => core.encapsulate(bytes(vector.ek), new Uint8Array(core.encapsulateBytes));
+            if (vector.testPassed) assert.doesNotThrow(run, label);
+            else assert.throws(run, RangeError, label);
+            break;
+          }
+          case "decapsulationKeyCheck": {
+            const run = () => core.decapsulate(new Uint8Array(core.ciphertextBytes), bytes(vector.dk));
+            const load = () => core.prepareDecapsulator(bytes(vector.dk));
+            if (vector.testPassed) {
+              assert.doesNotThrow(run, label);
+              load().destroy();
+            } else {
+              assert.throws(run, RangeError, label);
+              assert.throws(load, RangeError, label);
+            }
+            break;
+          }
+          default:
+            assert.fail("Unexpected ACVP operation " + group.operation);
         }
-        default:
-          assert.fail("Unexpected ACVP operation " + group.operation);
       }
+    });
+  }
+
+  test(`raw ${algorithm} decapsulation erases scratch and preserves the rest of memory`, async () => {
+    const { instance: { exports: raw } } = await WebAssembly.instantiate(wasm);
+    const core = kemInternal(shake, algorithm);
+    const kat = acvp.find(group => group.operation === "keyGen").tests[0];
+    const publicKey = bytes(kat.ek);
+    const secretKey = bytes(kat.dk);
+    const { ciphertext, sharedSecret } = core.encapsulate(publicKey, new Uint8Array(core.encapsulateBytes));
+    const inputs = [[ciphertext, sharedSecret, "valid"]];
+    for (const offset of [0, ciphertext.length >>> 1, ciphertext.length - 1]) {
+      const corrupt = ciphertext.slice();
+      corrupt[offset] ^= 1;
+      inputs.push([corrupt, rejection(algorithm, publicKey, secretKey, corrupt), `changed byte ${offset}`]);
+    }
+
+    const base = raw[prefix + "_io_base"].value;
+    const ct = base + 16;
+    const sk = ct + ciphertext.length + 16;
+    const out = sk + secretKey.length + 16;
+    const prepared = out + 48;
+    const memory = new Uint8Array(raw.memory.buffer);
+    memory.fill(0xc3, base, prepared + raw[prefix + "_prepared_key_bytes"].value + 16);
+    memory.set(secretKey, sk);
+    assert.equal(raw[prefix + "_prepare_decapsulation"](sk, prepared), 1);
+    for (const [decapsulate, key, mode] of [
+      [raw[prefix + "_decapsulate"], sk, "ordinary"],
+      [raw[prefix + "_decapsulate_prepared"], prepared, "prepared"],
+    ]) {
+      for (const [input, expected, label] of inputs) {
+        // Immutable parameter data sits between the two scratch ranges.
+        memory.fill(0xa5, 0, 552);
+        memory.fill(0x5a, 16384, base);
+        memory.set(input, ct);
+        memory.fill(0xff, out, out + 32);
+        const postcondition = memory.slice();
+        postcondition.fill(0, 0, 552);
+        postcondition.fill(0, 16384, base);
+        postcondition.set(expected, out);
+        assert.equal(decapsulate(ct, key, out), 1, `${mode}, ${label}`);
+        const differingByte = memory.findIndex((value, index) => value !== postcondition[index]);
+        assert.equal(differingByte, -1, `${mode}, ${label}: unexpected memory contents`);
+      }
+    }
+
+    memory.set(ciphertext, ct);
+    for (const input of [prepared - 16, prepared, prepared + 16]) {
+      memory.set(secretKey, input);
+      assert.equal(raw[prefix + "_prepare_decapsulation"](input, prepared), 1);
+      assert.ok(memory.subarray(16384, base).every(value => value === 0));
+      assert.equal(raw[prefix + "_decapsulate_prepared"](ct, prepared, out), 1);
+      assert.deepEqual(memory.slice(out, out + 32), sharedSecret);
     }
   });
 }
@@ -121,7 +179,7 @@ test("KEM factories expose fixed-size byte arrays and isolate results between ca
     hex(rejection("ML-KEM-1024", publicKey, secretKey, corrupt)));
   assert.throws(() => mlKem.encapsulate(publicKey.subarray(1)), RangeError);
   assert.throws(() => mlKem.decapsulate(ciphertext, secretKey.buffer), TypeError);
-  assert.throws(() => createKem(shake, "ML-KEM-768"), RangeError);
+  assert.throws(() => createKem(shake, "ML-KEM-999"), RangeError);
 
   const hqc = createKem(shake, "HQC-256");
   const hqcKeys = hqc.keyGen();
@@ -138,7 +196,7 @@ test("KEM factories expose fixed-size byte arrays and isolate results between ca
 });
 
 test("Prepared ML-KEM and HQC decapsulators own their keys and preserve implicit rejection", () => {
-  for (const algorithm of ["ML-KEM-1024", "HQC-5"]) {
+  for (const algorithm of ["ML-KEM-768", "ML-KEM-1024", "HQC-5"]) {
     const api = createKem(shake, algorithm);
     const { publicKey, secretKey } = api.keyGen();
     const inputKey = secretKey.slice();
@@ -255,57 +313,4 @@ test("raw HQC clears working memory and preserves its prepared key and outputs",
   cleared();
   assert.deepEqual(memory.slice(shared, shared + 32), expected);
   assert.deepEqual(memory.slice(prepared, prepared + savedKey.length), savedKey);
-});
-
-test("raw ML-KEM decapsulation erases scratch and preserves the rest of memory", async () => {
-  const { instance: { exports: raw } } = await WebAssembly.instantiate(wasm);
-  const core = kemInternal(shake, "ML-KEM-1024");
-  const kat = acvp.find(group => group.operation === "keyGen").tests[0];
-  const publicKey = bytes(kat.ek);
-  const secretKey = bytes(kat.dk);
-  const { ciphertext, sharedSecret } = core.encapsulate(publicKey, new Uint8Array(core.encapsulateBytes));
-  const inputs = [[ciphertext, sharedSecret, "valid"]];
-  for (const offset of [0, ciphertext.length >>> 1, ciphertext.length - 1]) {
-    const corrupt = ciphertext.slice();
-    corrupt[offset] ^= 1;
-    inputs.push([corrupt, rejection("ML-KEM-1024", publicKey, secretKey, corrupt), `changed byte ${offset}`]);
-  }
-
-  const base = raw.ml_kem_io_base.value;
-  const ct = base + 16;
-  const sk = ct + ciphertext.length + 16;
-  const out = sk + secretKey.length + 16;
-  const prepared = out + 48;
-  const memory = new Uint8Array(raw.memory.buffer);
-  memory.fill(0xc3, base, prepared + raw.ml_kem_prepared_key_bytes.value + 16);
-  memory.set(secretKey, sk);
-  assert.equal(raw.ml_kem_prepare_decapsulation(sk, prepared), 1);
-  for (const [decapsulate, key, mode] of [
-    [raw.ml_kem_decapsulate, sk, "ordinary"],
-    [raw.ml_kem_decapsulate_prepared, prepared, "prepared"],
-  ]) {
-    for (const [input, expected, label] of inputs) {
-      // Immutable parameter data sits between the two scratch ranges.
-      memory.fill(0xa5, 0, 552);
-      memory.fill(0x5a, 16384, base);
-      memory.set(input, ct);
-      memory.fill(0xff, out, out + 32);
-      const postcondition = memory.slice();
-      postcondition.fill(0, 0, 552);
-      postcondition.fill(0, 16384, base);
-      postcondition.set(expected, out);
-      assert.equal(decapsulate(ct, key, out), 1, `${mode}, ${label}`);
-      const differingByte = memory.findIndex((value, index) => value !== postcondition[index]);
-      assert.equal(differingByte, -1, `${mode}, ${label}: unexpected memory contents`);
-    }
-  }
-
-  memory.set(ciphertext, ct);
-  for (const input of [prepared - 16, prepared, prepared + 16]) {
-    memory.set(secretKey, input);
-    assert.equal(raw.ml_kem_prepare_decapsulation(input, prepared), 1);
-    assert.ok(memory.subarray(16384, base).every(value => value === 0));
-    assert.equal(raw.ml_kem_decapsulate_prepared(ct, prepared, out), 1);
-    assert.deepEqual(memory.slice(out, out + 32), sharedSecret);
-  }
 });

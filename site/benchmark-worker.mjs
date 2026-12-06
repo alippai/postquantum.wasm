@@ -65,6 +65,24 @@ function checkSignature(api, publicKey, signature) {
   requireCheck(!api.verify(alteredMessage, signature, publicKey), "Altered message accepted");
 }
 
+function shake256Bench(hash) {
+  const result = hashBench("SHAKE256", bytes => hash.shake256(bytes, 64));
+  const stream = hash.createShake256Stream();
+  try {
+    stream.update(input.subarray(0, 135));
+    stream.update(input.subarray(135, 136));
+    stream.update(input.subarray(136));
+    const reference = hash.shake256(input, 273);
+    for (const [start, length] of [[0, 136], [136, 0], [136, 137]]) {
+      requireCheck(stream.read(length).every((b, i) => b === reference[start + i]),
+        "Split SHAKE256 reads differ from the one-shot output");
+    }
+  } finally {
+    stream.destroy();
+  }
+  return { ...result, detail: "Reference digests and split streaming output match" };
+}
+
 function signatureBench(api) {
   const { publicKey, secretKey } = api.keyGen();
   const sign = () => api.sign(message, secretKey);
@@ -134,7 +152,7 @@ async function runBenchmarks() {
 
   const benchmarks = [
     ["hash", "SHA3-512", name => hashBench(name, hash.sha3_512)],
-    ["hash", "SHAKE256", name => hashBench(name, bytes => hash.shake256(bytes, 64))],
+    ["hash", "SHAKE256", () => shake256Bench(hash)],
     ["hash", "SHAKE128 (streaming)", name => hashBench(name, bytes => {
       const stream = hash.createShake128Stream();
       try {
@@ -147,7 +165,7 @@ async function runBenchmarks() {
     ["signature", "ML-DSA-87", () => signatureBench(createMlDsa87(hash))],
     ["signature", "SLH-DSA-SHAKE-128f", name => signatureBench(createSlhDsaShake(hash, name))],
     ["signature", "XMSS-SHAKE256_10_256", () => xmssBench(hash)],
-    ...["ML-KEM-1024", "HQC-5", "FrodoKEM-1344-SHAKE", "Classic-McEliece-8192128"]
+    ...["ML-KEM-768", "ML-KEM-1024", "HQC-5", "FrodoKEM-1344-SHAKE", "Classic-McEliece-8192128"]
       .map(name => ["kem", name, () => kemBench(createKem(hash, name))]),
   ];
 

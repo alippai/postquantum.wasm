@@ -3,9 +3,10 @@ import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { keccakCertificate } from "./keccak-proof.mjs";
+import { nativeSelectCertificate } from "./native-select-proof.mjs";
 import { readReleaseWasm } from "./wasm-inspection.mjs";
 
-const { fields } = await readReleaseWasm();
+const { fields, release } = await readReleaseWasm();
 const functions = fields.filter(field => field[0] === "func");
 const globals = fields.filter(field => field[0] === "global");
 
@@ -228,8 +229,20 @@ execFileSync(lean, [fileURLToPath(new URL("../proofs/Release.lean", import.meta.
 });
 execFileSync(lean, ["-o", fileURLToPath(new URL("../dist/Keccak.olean", import.meta.url)),
   fileURLToPath(new URL("../proofs/Keccak.lean", import.meta.url))], { stdio: "inherit" });
+execFileSync(lean, ["-o", fileURLToPath(new URL("../dist/Sponge.olean", import.meta.url)),
+  fileURLToPath(new URL("../proofs/Sponge.lean", import.meta.url))], {
+  stdio: "inherit", env: { ...process.env, LEAN_PATH: dist },
+});
 execFileSync(lean, [fileURLToPath(keccak)], {
   stdio: "inherit",
   env: { ...process.env, LEAN_PATH: dist },
 });
-console.log("Lean checked release Wasm Keccak rounds and constants, division, Q15 and Montgomery reduction, masked selection, and wipes");
+console.log("Lean checked release Wasm Keccak, SHAKE256 streaming partitions, arithmetic, masked selection, and wipes");
+if (process.arch === "x64") {
+  const certificate = new URL("../dist/NativeSelectRelease.lean", import.meta.url);
+  await writeFile(certificate, nativeSelectCertificate(fields, fileURLToPath(release)));
+  execFileSync(lean, ["-o", fileURLToPath(new URL("../dist/NativeSelect.olean", import.meta.url)),
+    fileURLToPath(new URL("../proofs/NativeSelect.lean", import.meta.url))], { stdio: "inherit" });
+  execFileSync(lean, [fileURLToPath(certificate)], { stdio: "inherit", env: { ...process.env, LEAN_PATH: dist } });
+  console.log("Lean checked the return value of V8's optimized x86-64 select_masked");
+}

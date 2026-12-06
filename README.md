@@ -10,13 +10,13 @@ The full library fits in **13 kB of Brotli-compressed WebAssembly**. One hand-wr
 | --- | --- |
 | Hashing and extendable output | SHA3-512, SHAKE128 (streaming), SHAKE256. [Hash API](src/shake256.mjs) |
 | Digital signatures | [ML-DSA-87](src/ml-dsa-87.mjs), [SLH-DSA-SHAKE](src/slh-dsa-shake.mjs), [XMSS-SHAKE256](src/xmss-shake256.mjs) (stateful) |
-| Key encapsulation | ML-KEM-1024, HQC-5, FrodoKEM-1344-SHAKE, Classic McEliece 8192128. [KEM API](src/kem.mjs) |
+| Key encapsulation | ML-KEM-768, ML-KEM-1024, HQC-5, FrodoKEM-1344-SHAKE, Classic McEliece 8192128. [KEM API](src/kem.mjs) |
 
 Stream hashes into reusable buffers, sign messages with a context or prehash, and prepare ML-KEM or HQC keys once for repeated decapsulation.
 
 ## Quick start
 
-Open the [browser test bench](https://alippai.github.io/postquantum.wasm/) to measure latency and check correctness on your device. It covers all four KEMs, three hashes, and one parameter set from each signature family. The full NIST hash suite is linked from the dashboard.
+Open the [browser test bench](https://alippai.github.io/postquantum.wasm/) to measure latency and check correctness on your device. Try both ML-KEM parameter sets, streaming SHAKE256, and one signer from each signature family.
 
 Run `npm ci` and `npm start` from the repository root to build and serve the same test bench locally. Open the dashboard and try this in the browser console.
 
@@ -69,13 +69,15 @@ Both hashes return 64 bytes.
 
 | Binary | Raw | Gzip | Brotli |
 | --- | ---: | ---: | ---: |
-| **postquantum.wasm** (full module) | **34** | 15 | 13 |
+| **postquantum.wasm** (full module) | **35** | 15 | 13 |
 | AWASM (Keccak core) | 49 | **13** | **8** |
 | fips-crypto | 259 | 69 | 51 |
 
 ### Key encapsulation latency (ms)
 
-Measured in Node.js with fixed test inputs.
+In Chrome, ML-KEM-768 generates a key pair in **21 µs**, encapsulates in **19 µs**, and decapsulates in **22 µs**. Preparing the key brings decapsulation to **12 µs**. Supporting both ML-KEM parameter sets adds **129 bytes** to the Brotli payload. [Browser measurements](docs/ml-kem-browser.json)
+
+The following reference measurements use fixed test inputs in Node.js.
 
 | Algorithm | Key generation | Encapsulate | Decapsulate |
 | --- | ---: | ---: | ---: |
@@ -89,13 +91,13 @@ Preparing an ML-KEM-1024 key cuts median decapsulation time from **32.1 µs to 1
 ## Verification
 
 - **Test vectors.** Chromium, Firefox, and WebKit pass all **5,364 NIST hash checks**. The signature suites cover 205 ML-DSA-87 and 624 SLH-DSA-SHAKE cases.
-- **Interoperability.** OpenSSL and postquantum.wasm verify each other’s ML-DSA-87 signatures and derive the same ML-KEM-1024 shared secrets in both directions. [Interoperability tests](tests/interop/openssl.test.mjs)
-- **Formal proofs.** Lean 4 proves that the scalar and paired SIMD Keccak permutations in the release binary match FIPS 202 for every input state. Additional proofs cover selected modular arithmetic, masked selection, and memory wipes. [Proofs and machine-code checks](docs/codegen-audit.md)
+- **Interoperability.** ML-KEM-768 and ML-KEM-1024 each pass 80 NIST cases and exchange shared secrets with OpenSSL in both directions. The two libraries also verify each other’s ML-DSA-87 signatures. [Interoperability tests](tests/interop/openssl.test.mjs)
+- **Formal proofs.** Lean 4 checks the release Keccak permutations and proves that splitting SHAKE256 input or output at any byte boundary gives the same FIPS 202 output. A native-code proof checks masked selection on optimized x86-64. [Proofs and machine-code checks](docs/codegen-audit.md)
 
 <details>
 <summary>Machine-code audit results</summary>
 
-All 213 release function bodies passed the baseline and optimized V8 scans on x86-64. For reference libraries, **Pass** means the inspected routines emitted no hardware divide on secret-derived values.
+All 224 release function bodies passed the baseline and optimized V8 scans on x86-64. For reference libraries, **Pass** means the inspected routines emitted no hardware divide on secret-derived values.
 
 | Wasm build | Baseline (Liftoff) | Optimized (TurboFan/Turboshaft) |
 | --- | --- | --- |

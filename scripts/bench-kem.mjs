@@ -13,6 +13,7 @@ const results = {};
 // Use fixed key seeds and accepted encapsulation randomness, including for McEliece.
 // Counts keep batches long enough to time the fast operations independently of setup.
 for (const [name, counts] of [
+  ["ML-KEM-768", [500, 500, 500, 500]],
   ["ML-KEM-1024", [500, 500, 500, 500]],
   ["HQC-5", [6, 6, 6]],
   ["FrodoKEM-1344-SHAKE", [5, 5, 5]],
@@ -20,7 +21,7 @@ for (const [name, counts] of [
 ]) {
   const api = kemInternal(hash, name);
   const fixture = fixtures[name]?.[0];
-  assert.ok(fixture || name === "ML-KEM-1024", `Missing upstream fixture for ${name}`);
+  assert.ok(fixture || name.startsWith("ML-KEM-"), `Missing upstream fixture for ${name}`);
   const seed = fixture ? hex(fixture.keyGen) : Uint8Array.from({ length: api.keyGenBytes }, (_, i) => i);
   const coins = fixture ? hex(fixture.encapsulate) : Uint8Array.from({ length: api.encapsulateBytes }, (_, i) => i);
   const { publicKey, secretKey } = api.keyGen(seed);
@@ -31,7 +32,7 @@ for (const [name, counts] of [
     ["encapsulate", () => api.encapsulate(publicKey, coins)],
     ["decapsulate", () => api.decapsulate(ciphertext, secretKey)],
   ];
-  const prepared = name === "ML-KEM-1024" ? api.prepareDecapsulator(secretKey) : undefined;
+  const prepared = name.startsWith("ML-KEM-") ? api.prepareDecapsulator(secretKey) : undefined;
   try {
     if (prepared) {
       assert.deepEqual(prepared.decapsulate(ciphertext), sharedSecret);

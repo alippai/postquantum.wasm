@@ -84,7 +84,9 @@ test(`${name} verifies an OpenSSL signature and encapsulates to an OpenSSL key`,
 }, async () => {
   const message = crypto.randomBytes(32);
   const signer = crypto.generateKeyPairSync("ml-dsa-87");
-  const recipient = crypto.generateKeyPairSync("ml-kem-1024");
+  const recipients = ["ML-KEM-768", "ML-KEM-1024"].map(algorithm => ({
+    algorithm, ...crypto.generateKeyPairSync(algorithm.toLowerCase()),
+  }));
   const raw = key => Array.from(Buffer.from(key.export({ format: "jwk" }).pub, "base64url"));
   const exchange = await page.evaluate(async input => {
     const { instantiateShake256 } = await import("/src/shake256.mjs");
@@ -94,16 +96,20 @@ test(`${name} verifies an OpenSSL signature and encapsulates to an OpenSSL key`,
     const valid = createMlDsa87(wasm).verify(
       Uint8Array.from(input.message), Uint8Array.from(input.signature), Uint8Array.from(input.signer),
     );
-    const kem = createKem(wasm, "ML-KEM-1024");
-    const { ciphertext, sharedSecret } = kem.encapsulate(Uint8Array.from(input.recipient));
-    return { valid, ciphertext: Array.from(ciphertext), sharedSecret: Array.from(sharedSecret) };
+    const encapsulations = input.recipients.map(({ algorithm, publicKey }) => {
+      const kem = createKem(wasm, algorithm);
+      const { ciphertext, sharedSecret } = kem.encapsulate(Uint8Array.from(publicKey));
+      return { ciphertext: Array.from(ciphertext), sharedSecret: Array.from(sharedSecret) };
+    });
+    return { valid, encapsulations };
   }, {
     message: Array.from(message),
     signature: Array.from(crypto.sign(null, message, signer.privateKey)),
     signer: raw(signer.publicKey),
-    recipient: raw(recipient.publicKey),
+    recipients: recipients.map(({ algorithm, publicKey }) => ({ algorithm, publicKey: raw(publicKey) })),
   });
   assert.equal(exchange.valid, true, "browser rejected the OpenSSL signature");
-  assert.deepEqual(crypto.decapsulate(recipient.privateKey, Buffer.from(exchange.ciphertext)),
-    Buffer.from(exchange.sharedSecret));
+  for (const [i, { ciphertext, sharedSecret }] of exchange.encapsulations.entries()) {
+    assert.deepEqual(crypto.decapsulate(recipients[i].privateKey, Buffer.from(ciphertext)), Buffer.from(sharedSecret));
+  }
 });

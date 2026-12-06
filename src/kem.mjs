@@ -7,6 +7,7 @@ const SHARED_SECRET_BYTES = 32;
 
 // Wasm export prefix, wire sizes (public key, secret key, ciphertext), entropy sizes.
 const schemes = new Map([
+  ["ML-KEM-768", ["ml_kem_768", 1184, 2400, 1088, 64, 32]],
   ["ML-KEM-1024", ["ml_kem", 1568, 3168, 1568, 64, 32]],
   ["HQC-5", ["hqc", 7237, 32, 14421, 32, 48]],
   ["Classic-McEliece-8192128", ["mceliece", 1357824, 14120, 208, 32, 256]],
