@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Run postquantum.wasm benchmarks and correctness checks in your browser.">
+    <meta name="theme-color" content="#101718">
+    <title>Browser test bench | postquantum.wasm</title>
+    <link rel="stylesheet" href="./site/bench.css">
+    <script type="module" src="./site/bench.mjs"></script>
+  </head>
+  <body>
+    <main>
+      <header class="topbar">
+        <span class="wordmark">postquantum<span>.wasm</span></span>
+        <a href="https://github.com/alippai/postquantum.wasm">GitHub repository</a>
+      </header>
+
+      <section class="hero" aria-labelledby="title">
+        <h1 id="title">Browser test bench</h1>
+        <p>Time hashes, signatures, and key encapsulation on this device. Each run checks hash digests, verifies signatures, and compares shared secrets.</p>
+        <div class="controls">
+          <button type="button" id="run" disabled>Run benchmarks</button>
+          <p id="status" role="status">Ready to run</p>
+        </div>
+        <noscript>Enable JavaScript to run the benchmarks.</noscript>
+      </section>
+
+      <dl class="summary" aria-label="Run summary">
+        <div><dt>Algorithms passed</dt><dd id="checks">—</dd></div>
+        <div><dt>Wasm size</dt><dd id="size">—</dd></div>
+        <div><dt>Wasm setup</dt><dd id="setup">—</dd></div>
+      </dl>
+
+      <div id="results" hidden>
+        <section aria-labelledby="hash-heading">
+          <h2 id="hash-heading">Hashing</h2>
+          <div class="cards" id="hash"></div>
+        </section>
+        <section aria-labelledby="signature-heading">
+          <h2 id="signature-heading">Digital signatures</h2>
+          <div class="cards" id="signature"></div>
+        </section>
+        <section aria-labelledby="kem-heading">
+          <h2 id="kem-heading">Key encapsulation</h2>
+          <div class="cards" id="kem"></div>
+        </section>
+      </div>
+
+      <footer>
+        <p>Timings are median latency per public API call after warm-up. Wasm setup measures compilation and instantiation with the bytes already loaded. Hashes emit 64 bytes and signatures use a 32-byte message.</p>
+        <a href="./tests/">Run all 5,364 NIST hash checks</a>
+      </footer>
+    </main>
+  </body>
+</html>

@@ -7,7 +7,7 @@ const report = document.querySelector("#report");
 const resultsBody = document.querySelector("#results");
 
 async function fetchAsset(path) {
-  const response = await fetch(path);
+  const response = await fetch(new URL(`../${path}`, import.meta.url));
   if (!response.ok) throw new Error(`Could not load ${path} (HTTP ${response.status})`);
   return response;
 }
@@ -32,9 +32,9 @@ async function runTests() {
   status.textContent = "Running NIST vectors…";
 
   try {
-    const wasm = await fetchAsset("/dist/shake256.wasm");
+    const wasm = await fetchAsset("dist/shake256.wasm");
     const api = await instantiateShake256(await wasm.arrayBuffer());
-    const responses = await Promise.all(suites.map(async ({ path }) => (await fetchAsset(`/${path}`)).text()));
+    const responses = await Promise.all(suites.map(async ({ path }) => (await fetchAsset(path)).text()));
     const results = suites.map((suite, index) => validateSuite(api, suite, responses[index]));
     results.forEach(showResult);
 

@@ -16,7 +16,7 @@ before(async () => {
   await once(server, "listening");
   browser = await engines[name].launch({ executablePath: process.env.PQW_BROWSER_PATH });
   page = await browser.newPage();
-  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.goto(`http://127.0.0.1:${server.address().port}/tests/`);
 });
 
 after(async () => {

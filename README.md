@@ -16,7 +16,9 @@ Stream hashes into reusable buffers, sign messages with a context or prehash, an
 
 ## Quick start
 
-Run `npm ci` and `npm start` from the repository root to build the Wasm and serve the validation page. Open the page and try this in the browser console.
+Open the [browser test bench](https://alippai.github.io/postquantum.wasm/) to measure latency and check correctness on your device. It covers all four KEMs, three hashes, and one parameter set from each signature family. The full NIST hash suite is linked from the dashboard.
+
+Run `npm ci` and `npm start` from the repository root to build and serve the same test bench locally. Open the dashboard and try this in the browser console.
 
 ```js
 const { instantiateShake256 } = await import("./src/shake256.mjs");
@@ -32,6 +34,8 @@ const { publicKey, secretKey } = dsa.keyGen();
 const signature = dsa.sign(message, secretKey);
 console.log(dsa.verify(message, signature, publicKey)); // true
 ```
+
+The Pages workflow builds the release Wasm from source and publishes the test bench on pushes to `main`. For a fork, select **GitHub Actions** as the publishing source in **Settings → Pages**.
 
 ## Benchmarks
 
