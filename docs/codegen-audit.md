@@ -1,6 +1,8 @@
 # Cryptographic code generation checks
 
-`npm run test:codegen` checks V8's Liftoff and optimizing tiers on x86-64 and Arm64 and requires a complete listing for every release function. The named Wasm used for inspection must match every standard section of the release binary. Ubuntu CI covers Node.js 22, 24, and 26 on x86-64 and Node.js 26 on Arm64. [V8 compilation pipeline](https://v8.dev/docs/wasm-compilation-pipeline)
+`npm run test:codegen` checks V8's Liftoff and optimizing tiers on x86-64 and Arm64 and requires a complete listing for every release function. The named Wasm used for inspection must match every standard section of the release binary. CI targets Linux x86-64 (Node.js 22, 24, 26), Windows x86-64, Linux Arm64, and Apple Silicon (Node.js 26). [V8 compilation pipeline](https://v8.dev/docs/wasm-compilation-pipeline)
+
+On Node.js 24 and 26, CI also executes the hash, KEM, and ML-DSA suites against each forced tier. Fresh ML-KEM-1024 ciphertexts and ML-DSA-87 signatures cross between the release Wasm and OpenSSL in both directions. Separate browser jobs check NIST hash vectors, public API round trips, signatures from OpenSSL, and encapsulation to OpenSSL keys. They run Chrome, Chromium, Firefox, and WebKit on Linux and installed Chrome and Safari on Apple Silicon. [CI matrix](../.github/workflows/tests.yml)
 
 ## Checks
 

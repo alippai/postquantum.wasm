@@ -1,21 +1,32 @@
 import assert from "node:assert/strict";
+import * as crypto from "node:crypto";
 import { once } from "node:events";
 import { after, before, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { chromium, firefox, webkit } from "playwright-core";
 import { server } from "../../scripts/serve.mjs";
 import { suites } from "../validation.mjs";
+import { openSafariSession } from "./safari.mjs";
 
-const engines = { chromium, firefox, webkit };
+const engines = { chrome: chromium, chromium, firefox, webkit };
 const name = process.env.PQW_BROWSER ?? "chromium";
 let browser;
 let page;
 
 before(async () => {
-  assert.ok(Object.hasOwn(engines, name), `Unknown browser: ${name}`);
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  browser = await engines[name].launch({ executablePath: process.env.PQW_BROWSER_PATH });
-  page = await browser.newPage();
+  if (name === "safari") {
+    browser = await openSafariSession();
+    page = browser;
+  } else {
+    assert.ok(Object.hasOwn(engines, name), `Unknown browser: ${name}`);
+    browser = await engines[name].launch({
+      channel: name === "chrome" ? "chrome" : undefined,
+      executablePath: process.env.PQW_BROWSER_PATH,
+    });
+    page = await browser.newPage();
+  }
   await page.goto(`http://127.0.0.1:${server.address().port}/tests/`);
 });
 
@@ -28,11 +39,19 @@ after(async () => {
 });
 
 test(`${name} runs every NIST hash suite on the validation page`, async () => {
-  const status = page.locator('#status:is([data-state="passed"], [data-state="failed"], [data-state="error"])');
-  await status.waitFor({ timeout: 90_000 });
-  assert.equal(await status.getAttribute("data-state"), "passed", await status.textContent());
-  const rows = await page.locator("#results tr").evaluateAll(rows =>
-    rows.map(row => Array.from(row.cells, cell => cell.textContent))
+  const deadline = Date.now() + 90_000;
+  let status;
+  do {
+    status = await page.evaluate(() => {
+      const element = document.querySelector("#status");
+      return { state: element.dataset.state, text: element.textContent };
+    });
+    if (["passed", "failed", "error"].includes(status.state)) break;
+    await delay(200);
+  } while (Date.now() < deadline);
+  assert.equal(status.state, "passed", status.text);
+  const rows = await page.evaluate(() =>
+    Array.from(document.querySelectorAll("#results tr"), row => Array.from(row.cells, cell => cell.textContent))
   );
   assert.deepEqual(rows, suites.map(suite => [suite.label, String(suite.count), "0", "0", "—"]));
 });
@@ -58,4 +77,33 @@ test(`${name} signs, verifies, and decapsulates through the public adapters`, as
       secret.every((value, index) => value === sharedSecret[index]) };
   });
   assert.deepEqual(result, { valid: true, altered: false, sameSecret: true });
+});
+
+test(`${name} verifies an OpenSSL signature and encapsulates to an OpenSSL key`, {
+  skip: Number.parseInt(process.versions.node, 10) < 24 && "Requires Node.js with native ML-KEM",
+}, async () => {
+  const message = crypto.randomBytes(32);
+  const signer = crypto.generateKeyPairSync("ml-dsa-87");
+  const recipient = crypto.generateKeyPairSync("ml-kem-1024");
+  const raw = key => Array.from(Buffer.from(key.export({ format: "jwk" }).pub, "base64url"));
+  const exchange = await page.evaluate(async input => {
+    const { instantiateShake256 } = await import("/src/shake256.mjs");
+    const { createMlDsa87 } = await import("/src/ml-dsa-87.mjs");
+    const { createKem } = await import("/src/kem.mjs");
+    const wasm = await instantiateShake256(await (await fetch("/dist/shake256.wasm")).arrayBuffer());
+    const valid = createMlDsa87(wasm).verify(
+      Uint8Array.from(input.message), Uint8Array.from(input.signature), Uint8Array.from(input.signer),
+    );
+    const kem = createKem(wasm, "ML-KEM-1024");
+    const { ciphertext, sharedSecret } = kem.encapsulate(Uint8Array.from(input.recipient));
+    return { valid, ciphertext: Array.from(ciphertext), sharedSecret: Array.from(sharedSecret) };
+  }, {
+    message: Array.from(message),
+    signature: Array.from(crypto.sign(null, message, signer.privateKey)),
+    signer: raw(signer.publicKey),
+    recipient: raw(recipient.publicKey),
+  });
+  assert.equal(exchange.valid, true, "browser rejected the OpenSSL signature");
+  assert.deepEqual(crypto.decapsulate(recipient.privateKey, Buffer.from(exchange.ciphertext)),
+    Buffer.from(exchange.sharedSecret));
 });

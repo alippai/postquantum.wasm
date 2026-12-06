@@ -24,6 +24,8 @@ jobs:
         include:
           - runner: ubuntu-24.04-arm
             node-version: 26.x
+          - runner: macos-15
+            node-version: 26.x
           - runner: windows-latest
             node-version: 26.x
 
@@ -40,26 +42,49 @@ jobs:
       # node --run executes each suite against these binaries without repeating npm's pretest builds.
       - run: node --run test
       - run: node --run test:codegen
-      - run: node --run test:interop
+      - name: Vectors and OpenSSL interoperability / Liftoff
         if: matrix.node-version != '22.x'
+        run: node --liftoff-only --test tests/hash-vectors.test.mjs tests/kem.test.mjs tests/ml-dsa-87.test.mjs tests/interop/openssl.test.mjs
+      - name: Vectors and OpenSSL interoperability / optimizing V8
+        if: matrix.node-version != '22.x'
+        run: node --no-liftoff --test tests/hash-vectors.test.mjs tests/kem.test.mjs tests/ml-dsa-87.test.mjs tests/interop/openssl.test.mjs
 
   browsers:
-    name: Browser / ${{ matrix.browser }}
-    runs-on: ubuntu-24.04
+    name: Browser / ${{ matrix.browser }} / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        browser: [chromium, firefox, webkit]
+        runner: [ubuntu-24.04]
+        browser: [chromium, firefox, webkit, chrome]
+        include:
+          - runner: macos-15
+            browser: chrome
+          - runner: macos-15
+            browser: safari
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - run: npx --no-install playwright-core install --with-deps --only-shell ${{ matrix.browser }}
+      - if: matrix.browser != 'chrome' && matrix.browser != 'safari'
+        run: npx --no-install playwright-core install --with-deps --only-shell ${{ matrix.browser }}
       - run: npm run test:browser
+        if: matrix.browser != 'safari'
         env:
           PQW_BROWSER: ${{ matrix.browser }}
+      - name: Test system Safari with SafariDriver
+        if: matrix.browser == 'safari'
+        env:
+          PQW_BROWSER: safari
+        run: |
+          sudo /usr/bin/safaridriver --enable
+          /usr/bin/safaridriver --port 4444 &
+          driver_pid=$!
+          trap 'kill "$driver_pid" 2>/dev/null || true' EXIT
+          curl --silent --show-error --fail --retry 15 --retry-delay 1 --retry-connrefused http://127.0.0.1:4444/status
+          npm run test:browser
 
   proofs:
     name: Release Wasm / Lean proofs

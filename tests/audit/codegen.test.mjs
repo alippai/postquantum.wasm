@@ -206,9 +206,12 @@ function* nativeBodies(disassembly) {
   }
 }
 
-function nativeFunctions(disassembly) {
+const optimizingCompiler = /^Turbo(?:Fan|shaft)$/i;
+
+function nativeFunctions(disassembly, expectedCompiler) {
   const result = new Map();
-  for (const { index, instructions } of nativeBodies(disassembly)) {
+  for (const { index, compiler, instructions } of nativeBodies(disassembly)) {
+    assert.match(compiler, expectedCompiler, `unexpected V8 compiler for function ${index}: ${compiler}`);
     assert.ok(!result.has(index), `duplicate V8 code for function ${index}`);
     result.set(index, instructions);
   }
@@ -238,7 +241,7 @@ function disassemble(flag, source, argument) {
   const listing = execFileSync(process.execPath, [flag, "--no-wasm-lazy-compilation", "--print-wasm-code",
     "-e", `new WebAssembly.Module(${source})`, argument],
   { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
-  return nativeFunctions(listing);
+  return nativeFunctions(listing, flag === "--liftoff-only" ? /^Liftoff$/i : optimizingCompiler);
 }
 
 test("audit rejects secret branches, secret addresses and hardware division", () => {
@@ -316,7 +319,7 @@ test("warmed V8 code remains divide-free with feedback-guided inlining", {
   const warmed = new Set();
   const profile = new Set(["$keccak_absorb_blocks", "$ml_butterflies8", "$dsa_butterflies4"]);
   for (const { index, compiler, instructions } of nativeBodies(listing)) {
-    if (!/^Turbo(?:Fan|shaft)$/i.test(compiler)) continue;
+    if (!optimizingCompiler.test(compiler)) continue;
     const name = names[index];
     assert.ok(index >= 0 && index < names.length, `unknown warmed function ${index}`);
     checkNative(instructions, `warmed ${name} [${index}]`, {
