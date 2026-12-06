@@ -15,13 +15,15 @@ With Wasmtime 48.0.11 installed, `npm run test:cranelift` cross-compiles and dis
 
 With Lean 4 installed through Elan, run `npm run test:proofs`. The toolchain is pinned in [lean-toolchain](../lean-toolchain). The extractor checks the selected instruction shapes and reads constants and fixed wipe calls from the release binary via WABT. It fails on instructions outside the modeled subset.
 
+- The scalar and paired Keccak permutations agree with the FIPS 202 word model for every input state. The checker extracts the scheduled round instructions, the scalar lane complement mask, and the 24 round constants from the release binary. Lean proves each projected round and composes the rounds, including scalar entry and exit conversion. The model follows the same coordinate conventions as SymCrypt's bit-level specification. [Keccak model](../proofs/Keccak.lean) · [SymCrypt specification](https://github.com/microsoft/SymCrypt/blob/c2e575ace0ea4b6b7a4184c1f19b81d1d5b2b5be/SymCRust/lean/Spec/SHA3/Spec.lean) · [FIPS 202](https://doi.org/10.6028/NIST.FIPS.202)
+
 - ML-KEM division and scalar and SIMD reduction return `floor(x / 3329)` and `x mod 3329` for each unsigned input lane `x < 2²⁸`. The extractor checks both SIMD halves and their packing order.
 - For canonical ML-KEM coefficients and roots, the rounded Q15 multiply stays below saturation and its signed correction produces the exact residue. The extractor checks the rounded root-table formula and the inverse NTT scaling pair.
 - ML-DSA uses unsigned Montgomery twiddles. Lean checks the divisibility, congruence, and bounds of the widened product. The checked forward butterfly grows by at most one modulus per stage, and the final fold and subtraction reduce the resulting range to canonical coefficients.
 - The KEM mask selects the expected byte from either candidate at every lane for a validity bit of zero or one. The extracted stores must read both 32-byte candidates.
 - The scalar and paired Keccak wipes and the `xmss_destroy` export zero exactly the specified intervals from any initial linear-memory contents. Lean checks each fill is in bounds at the module's minimum memory size.
 
-The proof scope is the modeled Wasm operations and their stated inputs. Native registers and spills, call-site range analysis, and cleanup on traps require separate verification. Runtime tests also check decapsulation scratch and surrounding bytes for valid and corrupted ciphertexts, and exercise XMSS leaf reservation on a trap and state erasure at exhaustion. [Proofs](../proofs/Release.lean) · [ML-KEM memory tests](../tests/kem.test.mjs) · [XMSS lifecycle tests](../tests/signatures.test.mjs)
+The proof scope is the modeled Wasm operations and their stated inputs. The Keccak proof covers the bare permutations with the initialized round constants, including either SIMD lane. Sponge absorption, padding, squeezing, call-site range analysis, traps, and native engine behavior require separate checks. Runtime tests also check decapsulation scratch and surrounding bytes for valid and corrupted ciphertexts, and exercise XMSS leaf reservation on a trap and state erasure at exhaustion. [Proofs](../proofs/Release.lean) · [ML-KEM memory tests](../tests/kem.test.mjs) · [XMSS lifecycle tests](../tests/signatures.test.mjs)
 
 ## Native register and stack observations
 

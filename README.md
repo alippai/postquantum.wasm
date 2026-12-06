@@ -106,7 +106,7 @@ The adapters keep live Wasm memory private and clear temporary buffers. Rejectio
 
 `npm run test:codegen` scans all 211 release functions in V8's Liftoff and optimizing tiers on x86-64 and Arm64. Node.js 24 and 26 also check warmed code after feedback-guided inlining. Selected Wasm kernels are checked for secret-dependent branches, selects, and addresses. The x86-64 check also audits unexpected jumps in straight-line helpers.
 
-`npm run test:cranelift` scans the release Wasm compiled by Wasmtime to x86-64 and Arm64 at optimization levels 0 and 2. `npm run test:proofs` verifies ML-KEM division, scalar and SIMD reduction, Q15 twiddles, ML-DSA Montgomery reduction, masked selection, and exact wipe ranges using Lean 4. [Proof and audit scope](docs/codegen-audit.md)
+`npm run test:cranelift` scans the release Wasm compiled by Wasmtime to x86-64 and Arm64 at optimization levels 0 and 2. `npm run test:proofs` uses Lean 4 to verify the scalar and paired Keccak permutations, ML-KEM reduction, ML-DSA Montgomery reduction, masked selection, and wipe ranges. [Proof and audit scope](docs/codegen-audit.md)
 
 | Wasm build | Baseline (Liftoff) | Optimized (TurboFan/Turboshaft) |
 | --- | --- | --- |

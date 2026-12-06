@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { keccakCertificate } from "./keccak-proof.mjs";
 import { readReleaseWasm } from "./wasm-inspection.mjs";
 
 const { fields } = await readReleaseWasm();
@@ -212,6 +213,8 @@ const definitions = [
   `def pairScratch : List (Nat × Nat) := ${fills(zeroFills(functionNamed("$keccak_clear_pair_scratch")))}`,
   `def xmss : List (Nat × Nat) := ${fills(zeroFills(indexed(functions, xmssIndex)))}`,
 ];
+const keccak = new URL("../dist/KeccakRelease.lean", import.meta.url);
+await writeFile(keccak, keccakCertificate(fields));
 const generated = new URL("../dist/ReleaseArtifact.lean", import.meta.url);
 const output = new URL("../dist/ReleaseArtifact.olean", import.meta.url);
 const dist = fileURLToPath(new URL("../dist/", import.meta.url));
@@ -223,4 +226,10 @@ execFileSync(lean, [fileURLToPath(new URL("../proofs/Release.lean", import.meta.
   stdio: "inherit",
   env: { ...process.env, LEAN_PATH: dist },
 });
-console.log("Lean checked release Wasm division, Q15 and Montgomery reduction, masked selection, and wipes");
+execFileSync(lean, ["-o", fileURLToPath(new URL("../dist/Keccak.olean", import.meta.url)),
+  fileURLToPath(new URL("../proofs/Keccak.lean", import.meta.url))], { stdio: "inherit" });
+execFileSync(lean, [fileURLToPath(keccak)], {
+  stdio: "inherit",
+  env: { ...process.env, LEAN_PATH: dist },
+});
+console.log("Lean checked release Wasm Keccak rounds and constants, division, Q15 and Montgomery reduction, masked selection, and wipes");
