@@ -8,15 +8,25 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "pretest": "npm run build -- --test",
-    "test": "node --test tests/api.test.mjs tests/signatures.test.mjs tests/kem.test.mjs tests/ml-dsa-87.test.mjs && node tests/cli.mjs",
-    "test:codegen": "node scripts/build.mjs --codegen && node --test tests/codegen.test.mjs",
-    "test:cranelift": "node scripts/build.mjs --codegen && node scripts/check-cranelift.mjs",
-    "test:proofs": "node scripts/build.mjs --codegen && node scripts/check-wasm-proofs.mjs",
+    "pretest": "node scripts/build.mjs --test",
+    "test": "node --test \"tests/*.test.mjs\"",
+    "pretest:browser": "node scripts/build.mjs",
+    "test:browser": "node --test tests/browser/release.test.mjs",
+    "pretest:interop": "node scripts/build.mjs",
+    "test:interop": "node --test tests/interop/openssl.test.mjs",
+    "pretest:slh": "node scripts/build.mjs --test",
+    "test:slh": "node --test-name-pattern=\"^SLH-DSA SHAKE ACVP\" tests/signatures.test.mjs --full-slh",
+    "pretest:codegen": "node scripts/build.mjs --codegen",
+    "test:codegen": "node --test tests/audit/codegen.test.mjs",
+    "pretest:cranelift": "node scripts/build.mjs --codegen",
+    "test:cranelift": "node scripts/check-cranelift.mjs",
+    "pretest:proofs": "node scripts/build.mjs --codegen",
+    "test:proofs": "node scripts/check-wasm-proofs.mjs",
     "prestart": "npm run build",
     "start": "node scripts/serve.mjs"
   },
   "devDependencies": {
+    "playwright-core": "1.65.2",
     "wabt": "1.0.39"
   }
 }

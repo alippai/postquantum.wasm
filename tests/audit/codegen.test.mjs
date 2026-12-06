@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import wabt from "wabt";
 
-import { checkNativeOpcode } from "../scripts/native-audit.mjs";
-import { parseWat, readReleaseWasm } from "../scripts/wasm-inspection.mjs";
+import { checkNativeOpcode } from "../../scripts/native-audit.mjs";
+import { parseWat, readReleaseWasm } from "../../scripts/wasm-inspection.mjs";
 
 // Indices of secret parameters. Pointers, lengths, rates and loop bounds are
 // public in these kernels. Contents read through a pointer are always secret.

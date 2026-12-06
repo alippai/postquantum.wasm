@@ -4,22 +4,27 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '31 4 * * 0'
 
 permissions:
   contents: read
 
 jobs:
   test:
-    name: Node.js ${{ matrix.node-version }} on ${{ matrix.runner }}
+    name: Functional and V8 / Node ${{ matrix.node-version }} / ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-latest]
+        runner: [ubuntu-24.04]
         node-version: [22.x, 24.x, 26.x]
         include:
           - runner: ubuntu-24.04-arm
+            node-version: 26.x
+          - runner: windows-latest
             node-version: 26.x
 
     steps:
@@ -27,17 +32,45 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: ./.github/actions/setup
         with:
           node-version: ${{ matrix.node-version }}
-          cache: npm
+      - name: Build release, fixture, and inspection modules
+        run: npm run build -- --test --codegen
+      # node --run executes each suite against these binaries without repeating npm's pretest builds.
+      - run: node --run test
+      - run: node --run test:codegen
+      - run: node --run test:interop
+        if: matrix.node-version != '22.x'
 
-      - run: npm ci
-      - run: npm test
-      - name: Audit Wasm and V8 code generation
-        run: npm run test:codegen
+  browsers:
+    name: Browser / ${{ matrix.browser }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: npx --no-install playwright-core install --with-deps --only-shell ${{ matrix.browser }}
+      - run: npm run test:browser
+        env:
+          PQW_BROWSER: ${{ matrix.browser }}
+
+  proofs:
+    name: Release Wasm / Lean proofs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
       - name: Install pinned Lean toolchain
-        if: matrix.runner == 'ubuntu-latest' && matrix.node-version == '26.x'
         run: |
           elan_package="$RUNNER_TEMP/elan.tar.gz"
           curl --fail --silent --show-error --location \
@@ -47,11 +80,18 @@ jobs:
           tar -xzf "$elan_package" -C "$RUNNER_TEMP" elan-init
           "$RUNNER_TEMP/elan-init" -y --default-toolchain none --no-modify-path
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - name: Check release Wasm proofs
-        if: matrix.runner == 'ubuntu-latest' && matrix.node-version == '26.x'
-        run: npm run test:proofs
-      - name: Audit Cranelift on x86-64 and Arm64
-        if: matrix.runner == 'ubuntu-latest' && matrix.node-version == '26.x'
+      - run: npm run test:proofs
+
+  cranelift:
+    name: Release Wasm / Cranelift x86-64 and Arm64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Install pinned Wasmtime
         run: |
           release="$RUNNER_TEMP/wasmtime.tar.xz"
           curl --fail --silent --show-error --location \
@@ -59,4 +99,17 @@ jobs:
             --output "$release"
           printf '%s  %s\n' '662d75719d9619feb70f4b365592c195dc9f62adf9707d4c7f10b0feac938192' "$release" | sha256sum --check
           tar -xJf "$release" -C "$RUNNER_TEMP"
-          PQW_WASMTIME="$RUNNER_TEMP/wasmtime-v48.0.11-x86_64-linux/wasmtime" npm run test:cranelift
+          echo "$RUNNER_TEMP/wasmtime-v48.0.11-x86_64-linux" >> "$GITHUB_PATH"
+      - run: npm run test:cranelift
+
+  full-slh:
+    name: All SLH-DSA-SHAKE vectors
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: npm run test:slh

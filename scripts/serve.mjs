@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { pathToFileURL } from "node:url";
 import { suites } from "../tests/validation.mjs";
 
 const root = new URL("../", import.meta.url);
@@ -17,12 +18,15 @@ const files = new Set([
   "tests/page.mjs",
   "tests/validation.mjs",
   "src/shake256.mjs",
+  "src/hash-signature.mjs",
+  "src/ml-dsa-87.mjs",
+  "src/kem.mjs",
   "dist/shake256.wasm",
   "docs/nist/NIST.FIPS.202.pdf",
   ...suites.map(({ path }) => path),
 ]);
 
-const server = createServer(async (request, response) => {
+export const server = createServer(async (request, response) => {
   const pathname = new URL(request.url, "http://127.0.0.1").pathname;
   const file = pathname === "/" ? "tests/index.html" : pathname.slice(1);
   if (!files.has(file)) {
@@ -42,6 +46,8 @@ const server = createServer(async (request, response) => {
   }
 });
 
-server.listen(Number(process.env.PORT ?? 8080), "127.0.0.1", () => {
-  console.log(`Hash test page at http://127.0.0.1:${server.address().port}/`);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  server.listen(Number(process.env.PORT ?? 8080), "127.0.0.1", () => {
+    console.log(`Hash test page at http://127.0.0.1:${server.address().port}/`);
+  });
+}

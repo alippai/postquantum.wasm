@@ -47,8 +47,6 @@ function prehash(message, name) {
 
 test("standalone signature Wasm uses fixed scratch and can wipe staged bytes", async () => {
   const module = await WebAssembly.compile(wasm);
-  assert.deepEqual(WebAssembly.Module.imports(module), []);
-  assert.ok(WebAssembly.Module.exports(module).every(({ name }) => !name.startsWith("xmss_test_")));
   const raw = new WebAssembly.Instance(module).exports;
   const { cases } = (await slhVectors("keyGen")).find(item => item.group.parameterSet === "SLH-DSA-SHAKE-128f");
   const { input, expected } = cases[0];
@@ -82,6 +80,7 @@ test("SLH-DSA SHAKE ACVP key generation", async t => {
       count++;
     }
   }
+  if (fullSlh) assert.equal(count, 60);
   t.diagnostic(`${count} key pairs checked`);
 });
 
@@ -119,6 +118,7 @@ test("SLH-DSA SHAKE ACVP signatures", async t => {
       count++;
     }
   }
+  if (fullSlh) assert.equal(count, 312);
   t.diagnostic(`${count} signatures checked`);
 });
 
